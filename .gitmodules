@@ -3,7 +3,8 @@
 	url = https://github.com/goossens/ImGuiColorTextEdit
 [submodule "HCMInternal/includes/safetyhook"]
 	path = HCMInternal/includes/safetyhook
-	url = https://github.com/Burnt-o/safetyhook
+	url = https://github.com/harctheshark/safetyhook
+	branch = hcm-local
 [submodule "HCMInternal/includes/type_safe"]
 	path = HCMInternal/includes/type_safe
 	url = https://github.com/foonathan/type_safe
