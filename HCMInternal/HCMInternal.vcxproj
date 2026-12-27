@@ -449,6 +449,7 @@ IF EXIST "C:\Program Files\LockHunter\LockHunter.exe"  (
     <ClInclude Include="H2ArmorColour.h" />
     <ClInclude Include="UncapVisibilityLimits.h" />
     <ClInclude Include="UncapClusterLimit.h" />
+    <ClInclude Include="UncapPortalTraversal.h" />
     <ClInclude Include="UncapRenderSections.h" />
     <ClInclude Include="H2AShaderPrewarm.h" />
     <ClInclude Include="CollisionViewer.h" />
@@ -924,6 +925,7 @@ IF EXIST "C:\Program Files\LockHunter\LockHunter.exe"  (
     <ClCompile Include="H2ArmorColour.cpp" />
     <ClCompile Include="UncapVisibilityLimits.cpp" />
     <ClCompile Include="UncapClusterLimit.cpp" />
+    <ClCompile Include="UncapPortalTraversal.cpp" />
     <ClCompile Include="UncapRenderSections.cpp" />
     <ClCompile Include="H2AShaderPrewarm.cpp" />
     <ClCompile Include="CollisionViewer.cpp" />

@@ -105,6 +105,7 @@
 #include "H2ArmorColour.h"
 #include "UncapVisibilityLimits.h"
 #include "UncapClusterLimit.h"
+#include "UncapPortalTraversal.h"
 #include "UncapRenderSections.h"
 #include "H2AShaderPrewarm.h"
 #include "CollisionViewer.h"

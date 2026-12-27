@@ -665,6 +665,10 @@ const std::map <GUIElementEnum, std::vector<OptionalCheatEnum>> GUIRequiredServi
 		{OptionalCheatEnum::UncapClusterLimit}
 	},
 
+	{ GUIElementEnum::uncapPortalTraversalToggle,
+		{OptionalCheatEnum::UncapPortalTraversal}
+	},
+
 	{ GUIElementEnum::collisionViewerToggleGUI,
 		{OptionalCheatEnum::CollisionViewer}
 	},
