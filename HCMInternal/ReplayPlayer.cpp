@@ -25,6 +25,7 @@
 #include "ReplayGameTls.h"
 #include <fstream>
 #include <commdlg.h>
+#include "SetCameraDataHub.h"
 #pragma comment(lib, "comdlg32.lib")
 
 namespace
@@ -136,7 +137,9 @@ private:
     std::optional<std::weak_ptr<GetPlayerViewAngle>> getPlayerViewAngleOptionalWeak;
     // FP camera is a separate hierarchy; we replay it by overriding the engine's per-frame camera set.
     std::optional<std::weak_ptr<GetGameCameraData>> getGameCameraDataOptionalWeak;
-    std::unique_ptr<ModuleMidHook> mCameraHook;              // on setCameraDataFunction; attached only while playing
+    // the camera layer: the Replay slot of the shared hook on setCameraDataFunction (SetCameraDataHub.h - Free Camera hooks
+    // the same instruction; two stacked hooks crashed MCC when they came off in the wrong order, 2026-11-29); on only while playing
+    bool mCameraHook = false;
     // The input hook is now PER SIM TICK, but the camera hook is PER FRAME. We hold this tick's camera (A)
     // and the next tick's (B) and interpolate A->B per frame by real sub-tick time, so the camera stays
     // smooth at any fps from a tick-rate recording (the reference's between-tick interpolation).
@@ -363,7 +366,7 @@ private:
         mHaveLastTick = false;
         mCamValid = false;
         mFacingValid = false;
-        if (mCameraHook) mCameraHook->setWantsToBeAttached(false); // stop overriding the camera
+        if (mCameraHook) setcamhub::enable(mGame, setcamhub::Replay, false); // stop overriding the camera
         if (mFacingHook) mFacingHook->setWantsToBeAttached(false);
         mBlockInputToken.reset();   // re-enable real input
         mCrouchHold.reset();        // the theater fix back to the user's own setting
@@ -387,7 +390,7 @@ private:
         // start overriding the FP camera if this replay has a recorded camera stream
         mCamValid = false;
         if (mData.hasCamera() && mCameraHook)
-            mCameraHook->setWantsToBeAttached(true);
+            setcamhub::enable(mGame, setcamhub::Replay, true);
         if (mFacingHook)
         {
             if (facingHookSiteMatches()) mFacingHook->setWantsToBeAttached(true);
@@ -615,7 +618,8 @@ public:
             getGameCameraDataOptionalWeak = resolveDependentCheat(GetGameCameraData);
             auto ptr = dicon.Resolve<PointerDataStore>().lock();
             auto setCameraDataFunction = ptr->getData<std::shared_ptr<MultilevelPointer>>(nameof(setCameraDataFunction), game);
-            mCameraHook = ModuleMidHook::make(game.toModuleName(), setCameraDataFunction, &cameraHookFunction); // detached until playback
+            setcamhub::init(game, setCameraDataFunction, setcamhub::Replay, &cameraHookFunction); // off until playback
+            mCameraHook = true;
             try { mInterpAlpha = ptr->getData<std::shared_ptr<MultilevelPointer>>(nameof(interpAlphaPointer), game); }
             catch (HCMInitException ex)
             {
@@ -735,10 +739,10 @@ public:
     {
         // tear down the camera hook safely: detach, wait for any in-flight hook call to finish, clear instance
         cameraHookInstances[cameraSlot()] = nullptr;      // first: a hook call after this can't reach us
-        if (mCameraHook) mCameraHook->setWantsToBeAttached(false);
+        if (mCameraHook) setcamhub::release(mGame, setcamhub::Replay);
         if (mFacingHook) mFacingHook->setWantsToBeAttached(false);
         if (cameraHookIsRunning) cameraHookIsRunning.wait(true);
-        mCameraHook.reset();
+        mCameraHook = false;
         mFacingHook.reset();
     }
 };

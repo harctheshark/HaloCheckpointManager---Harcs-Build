@@ -71,6 +71,8 @@ namespace h2cv
 		std::atomic_bool sbObjects{ true };   // the superbounce viewer includes objects (scenery / crates / machines)
 		std::atomic_bool superbounce{ false }, sbSeamText{ true }, sbSpeed{ true }, sbDebounce{ true }, sbMonsterFinder{ true }, sbMonsterOnly{ false }, sbMonsterRings{ true }, sbSeams{ true }, sbSpots{ true }, sbPredicted{ true }, sbRecord{ false }, sbHighlight{ false }, sbKeepCharge{ false };
 		std::atomic_bool sbForceCharge{ false };       // Force Charged state: the pair with the level held at -3
+		std::atomic_bool sbChargeAfterRevert{ false }; // Charge After Revert: Force Charged state for sbChargeAfterRevertSecs after each revert
+		std::atomic<float> sbChargeAfterRevertSecs{ 5.f };
 		std::atomic_bool infoSuperbounce{ true };       // its Info panel section
 		std::atomic_bool collision{ true };              // the Collision Viewer itself (off: only the info panel / bars run)
 		// bar geometry: anchor (0 TL, 1 TR, 2 BR, 3 BL), offset from that corner, size
@@ -173,7 +175,7 @@ namespace h2cv
 		void drawSuperbounceOverlay(ImDrawList* dl, bool gameOk);
 		void drawReachBouncePanel();   // Halo: Reach: the superbounce Info-panel section (loading state, charge, last launch ...)
 		// Halo 3 / ODST: the viewer itself (h3sb.dll's Halo 2 body); the charge options write halo2.dll memory - Halo 2 only
-		bool superbounceActive() const { return settings.superbounce || settings.sbKeepCharge || settings.sbForceCharge; }   // Halo 3 / ODST too: h3sb_arm (2026-11-02)
+		bool superbounceActive() const { return settings.superbounce || settings.sbKeepCharge || settings.sbForceCharge || settings.sbChargeAfterRevert; }   // Halo 3 / ODST too: h3sb_arm (2026-11-02)
 		sb::Output mSb;              // its last frame: lines, labels, the Info panel section, the HUD's charge state
 		struct SbLabel { float x, y; uint32_t col; std::string text; };
 		std::vector<SbLabel> mSbLabels;   // its labels, projected (drawn at Present)

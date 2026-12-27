@@ -1,7 +1,7 @@
 #pragma once
 // Halo 2 (MCC, halo2.dll build 1.3528, PE timestamp 0x68A0F0F2) game + Havok 2 access.
 // Every offset below was verified in the decompiled code during the ghosting investigation
-// (C:\Users\hurri\Documents\Halo Mod And Tools\H2 Ghosting Research\notes\, esp. G8-live-logger.md, E-halo-bridge.md).
+// (%USERPROFILE%\Documents\Halo Mod And Tools\H2 Ghosting Research\notes\, esp. G8-live-logger.md, E-halo-bridge.md).
 // All reads are SEH-guarded (Mem.h): the render thread reads while the simulation thread writes.
 #include <cstdint>
 #include <vector>

@@ -31,6 +31,7 @@
 #include "ForceTeleport.h"
 #include "FreeCameraFOVOverride.h"
 #include "H2FreeCameraCollision.h"
+#include "SetCameraDataHub.h"
 
 template <GameState::Value gameT>  // templated so that each game gets a seperate instance of the static members
 class FreeCameraImpl : public FreeCameraImplUntemplated
@@ -405,7 +406,7 @@ private:
 
 
 				LOG_ONCE(PLOG_VERBOSE << "setCameraDataHook->setWantsToBeAttached()")
-				setCameraDataHook->setWantsToBeAttached(newValue);
+				setcamhub::enable(GameState(gameT), setcamhub::FreeCamera, newValue);
 				LOG_ONCE(PLOG_VERBOSE << "setCameraDataHook->setWantsToBeAttached() DONE");
 				
 				if (newValue)
@@ -812,7 +813,9 @@ public:
 		auto ptr = dicon.Resolve<PointerDataStore>().lock();
 		gameFrameDeltaPointer = ptr->getData<std::shared_ptr<MultilevelPointer>>(nameof(gameFrameDeltaPointer));
 		auto setCameraDataFunction = ptr->getData<std::shared_ptr<MultilevelPointer>>(nameof(setCameraDataFunction), game);
-		setCameraDataHook = ModuleMidHook::make(game.toModuleName(), setCameraDataFunction, setCameraDataHookFunction);
+		// the hook on setCameraDataFunction is shared with the Replay player (SetCameraDataHub.h - two stacked hooks on one
+		// address crashed MCC when they came off in the wrong order, 2026-11-29)
+		setcamhub::init(game, setCameraDataFunction, setcamhub::FreeCamera, setCameraDataHookFunction);
 
 		try
 		{
@@ -866,8 +869,7 @@ public:
 
 
 
-		if (setCameraDataHook)
-			setCameraDataHook.reset();
+		setcamhub::release(GameState(gameT), setcamhub::FreeCamera);
 
 
 		instance = nullptr;

@@ -61,6 +61,16 @@ private:
 	static LRESULT __stdcall mNewWndProc(const HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);  // Handles ImGui input
 	static WNDPROC mOldWndProc; // original wndProc for input we don't care about
 
+	// ⚠⚠ MEASURED CRASH (2026-11-29 02:47, MCC Halo 2): how many threads are inside mNewWndProc's ImGui
+	// section right now. The proc runs on the GAME's thread; ~ImGuiManager runs on the HCM shutdown thread
+	// and used to DestroyContext while a message was in flight. The proc had passed the "context != null"
+	// check, held an ImGuiIO& into the context, and then read io.WantCaptureMouse from freed memory
+	// (mNewWndProc+0x12F, AV reading ctx+0xB0). A null check cannot close a race with another thread's free.
+	// Contract (Dekker, seq_cst): the proc increments THEN checks mShuttingDown; the destructor sets
+	// mShuttingDown THEN waits for this to reach 0 before destroying anything. If it never drains, the
+	// context is leaked instead of freed.
+	static inline std::atomic<int> sWndProcImGuiUsers{ 0 };
+
 	// Set when the destructor found that something ELSE had subclassed the window after us, so restoring our
 	// saved proc would have silently deleted that subclass from the chain. Our proc is then deliberately left
 	// installed - which means the image must NOT be unloaded from under it. dllmain consults this.

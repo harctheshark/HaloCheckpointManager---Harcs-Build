@@ -44,13 +44,39 @@ LRESULT __stdcall ImGuiManager::mNewWndProc(const HWND hWnd, UINT uMsg, WPARAM w
 	// NOT cover "a message arrived before the context was created, or after someone else's teardown".
 	//
 	// Any message that reaches us without a context belongs to the game, so hand it straight on.
-	if (ImGui::GetCurrentContext() == nullptr)
-		return mOldWndProc ? CallWindowProc(mOldWndProc, hWnd, uMsg, wParam, lParam)
-		                   : DefWindowProcW(hWnd, uMsg, wParam, lParam);
+	//
+	// ⚠⚠ BUT A NULL CHECK DOES NOT CLOSE A RACE WITH ANOTHER THREAD'S FREE (crash 2026-11-29 02:47). This
+	// proc runs on the game's thread; ~ImGuiManager runs on HCM's shutdown thread. The old code checked the
+	// context here, held `ImGuiIO& io` into it, and read io.WantCaptureMouse further down - and in between,
+	// the shutdown thread destroyed the context (the proc had stayed installed because the Steam overlay was
+	// subclassed above it). The read hit freed memory. Now every ImGui access happens inside one counted
+	// section that the destructor waits for, and nothing ImGui-owned is held past it.
+	bool wantCaptureMouse = false;
+	{
+		struct UserCount
+		{
+			UserCount() { sWndProcImGuiUsers.fetch_add(1, std::memory_order_seq_cst); }
+			~UserCount() { sWndProcImGuiUsers.fetch_sub(1, std::memory_order_seq_cst); }
+		} userCount;
 
-	//https://www.unknowncheats.me/forum/2488829-post5.html
-	ImGuiIO& io = ImGui::GetIO();
-	LRESULT res = ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam);
+		// Increment FIRST, then check: the destructor sets mShuttingDown FIRST, then waits for the count.
+		// Either it sees our increment and waits for us, or we see its flag and never touch ImGui.
+		if (mShuttingDown.load(std::memory_order_seq_cst) || GlobalKill::isKillSet()
+			|| ImGui::GetCurrentContext() == nullptr)
+		{
+			const WNDPROC p = ImGuiManager::mOldWndProc;
+			return p ? CallWindowProc(p, hWnd, uMsg, wParam, lParam)
+			         : DefWindowProcW(hWnd, uMsg, wParam, lParam);
+		}
+
+		//https://www.unknowncheats.me/forum/2488829-post5.html
+		ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam);
+
+		// Re-fetch: the handler can re-enter this proc on this thread (SetCapture -> WM_CAPTURECHANGED).
+		// Read the one value we need now, as a copy - never a reference that outlives this section.
+		ImGuiContext* const ctx = ImGui::GetCurrentContext();
+		wantCaptureMouse = ctx ? ImGui::GetIO().WantCaptureMouse : false;
+	}
 
 
 	switch (uMsg)
@@ -94,7 +120,7 @@ LRESULT __stdcall ImGuiManager::mNewWndProc(const HWND hWnd, UINT uMsg, WPARAM w
 	// CallWindowProc(nullptr, ...) is an access violation inside user32, attributed to the game.
 	const WNDPROC oldProc = ImGuiManager::mOldWndProc;
 
-	if (io.WantCaptureMouse == false)
+	if (wantCaptureMouse == false)
 	{
 		// ImGui didn't handle the click so let MCC do it
 		return oldProc ? CallWindowProc(oldProc, hWnd, uMsg, wParam, lParam)
@@ -1068,12 +1094,37 @@ ImGuiManager::~ImGuiManager()
 		}
 	}
 
+	// ⚠⚠ WAIT FOR THE WNDPROC'S IMGUI SECTION TO DRAIN before any backend/context is freed (crash
+	// 2026-11-29 02:47, see sWndProcImGuiUsers). mShuttingDown is already set, so no NEW entrant touches
+	// ImGui; this only waits out a message that was mid-section on the game thread. The section is short
+	// (one ImGui_ImplWin32_WndProcHandler call), so this normally returns at once. If it does not, LEAK.
+	bool wndProcDrained = false;
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+		for (;;)
+		{
+			if (sWndProcImGuiUsers.load(std::memory_order_seq_cst) == 0) { wndProcDrained = true; break; }
+			if (std::chrono::steady_clock::now() >= deadline) break;
+			Sleep(1);
+		}
+		if (!wndProcDrained)
+			PLOG_FATAL << "ImGuiManager: a window-procedure call was still inside ImGui after 2 s; leaking the "
+				"ImGui context and backends rather than freeing memory that call is reading";
+	}
+
 	std::unique_lock<std::mutex> lock(mDestructionGuard); // block until callbacks finish executing
 
 
 
 	// Cleanup
-	if (m_isImguiInitialized)
+	if (m_isImguiInitialized && !wndProcDrained)
+	{
+		// Abandon everything (see the drain above). Only the windowless raw-input thread must still stop:
+		// its window's proc lives in this image.
+		if (mBackend == RenderBackend::D3D12 && mWindowless) stopWindowlessRawInput();
+		m_isImguiInitialized = false;
+	}
+	else if (m_isImguiInitialized)
 	{
 		if (mBackend == RenderBackend::D3D12)
 		{

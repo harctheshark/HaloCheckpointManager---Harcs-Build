@@ -1645,6 +1645,14 @@ private:
 					return std::optional<std::shared_ptr<IGUIElement>>(std::make_shared<GUISimpleToggle<false>>
 						(game, ToolTipCollection("Halo 2: keeps you crouch-charged at all times by setting your pair with the level to -3 whenever it exists and is not. Overrides Maintain charge state. Works without the viewer. Writes game memory."), std::nullopt, "Force Charged state", settings->collisionViewerSuperbounceForceCharge));
 
+				case GUIElementEnum::collisionViewerSuperbounceChargeAfterRevertGUI:
+					return std::optional<std::shared_ptr<IGUIElement>>(std::make_shared<GUISimpleToggle<false>>
+						(game, ToolTipCollection("Halo 2: after every revert you are crouch-charged for a moment, as if Force Charged state were on - for the time set below (game time: a paused game does not use it up), then the charge is left to the game. Works without the viewer. Writes game memory."), std::nullopt, "Charge After Revert", settings->collisionViewerSuperbounceChargeAfterRevert));
+
+				case GUIElementEnum::collisionViewerSuperbounceChargeAfterRevertSecondsGUI:
+					return std::optional<std::shared_ptr<IGUIElement>>(std::make_shared<GUIFloat<SliderParam(1.f, 10.f)>>
+						(game, ToolTipCollection("How long Charge After Revert holds the charge after each revert, in seconds of game time (1-10, default 5)."), "Charge After Revert (seconds)", settings->collisionViewerSuperbounceChargeAfterRevertSeconds));
+
 				case GUIElementEnum::collisionViewerSuperbounceSettingsGUI:
 					return std::optional<std::shared_ptr<IGUIElement>>(std::make_shared<GUISubHeading<false>>
 						(game, ToolTipCollection("Settings for the superbounce viewer, and its charge options (these work without the viewer itself)"), "Superbounce Viewer Settings", headerChildElements
@@ -1675,6 +1683,8 @@ private:
 							createNestedElement(GUIElementEnum::collisionViewerSuperbounceHighlightGUI),
 							createNestedElement(GUIElementEnum::collisionViewerSuperbounceKeepChargeGUI),
 							createNestedElement(GUIElementEnum::collisionViewerSuperbounceForceChargeGUI),
+							createNestedElement(GUIElementEnum::collisionViewerSuperbounceChargeAfterRevertGUI),
+							createNestedElement(GUIElementEnum::collisionViewerSuperbounceChargeAfterRevertSecondsGUI),
 							}));
 
 				case GUIElementEnum::collisionViewerKillVolumesGUI:

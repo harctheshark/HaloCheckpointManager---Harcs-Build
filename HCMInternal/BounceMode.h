@@ -34,8 +34,9 @@ private:
 	static constexpr bool kTAAObjectMotion = true;
 	// MasterChief Colour preset: in <HCM folder>\armour_colours (its colours only - the emblem is the file below)
 	static constexpr const wchar_t* kColourPresetFile = L"harctwo.mccolour";
-	// Custom Emblem image (the user's own file, by the path they gave)
-	static constexpr const wchar_t* kEmblemPath = L"C:\\Users\\hurri\\Pictures\\emblems\\64 original\\bg\\TransparentEmblem.png";
+	// Custom Emblem image: in <HCM folder>\armour_colours\emblems (2026-11-28: was an absolute path into the user's own
+	// Pictures folder, which put their Windows user name into the public source and the DLL)
+	static constexpr const wchar_t* kEmblemFile = L"TransparentEmblem.png";
 
 	// ---- one option Bounce Mode has set: its value before the first tick, and what Bounce Mode set ----
 	struct IEntry
@@ -71,6 +72,7 @@ private:
 	std::weak_ptr<IMessagesGUI> messagesWeak;
 	std::weak_ptr<IMCCStateHook> mccStateHookWeak;
 	std::wstring mColourPresetPath;
+	std::wstring mEmblemPath;
 	std::recursive_mutex mMutex;
 	std::vector<std::unique_ptr<IEntry>> mEntries;    // in the order they were first set
 	std::vector<IEntry*> mReassertAtLevel;            // to fire again once a level is in play (tickrate, cheats)
@@ -135,6 +137,9 @@ private:
 		// MP Revert Fix (only if it is not on already)
 		put(settings->mpRevertRepairToggle, true);
 
+		// Charge After Revert (2026-11-28, user: "turn it on with bounce mode by default") - its time stays the user's own
+		put(settings->collisionViewerSuperbounceChargeAfterRevert, true);
+
 		// Anti Aliasing: TAA with the values above
 		put(settings->h2TAABlend, kTAABlend);
 		put(settings->h2TAAMotionBlend, kTAAMotionBlend);
@@ -154,7 +159,7 @@ private:
 		put(settings->h2ArmorColourToggle, true);
 
 		// Custom Emblem: that image, then the emblem on
-		settings->h2ArmorEmblemLoadFromPathEvent->operator()(std::wstring(kEmblemPath));
+		settings->h2ArmorEmblemLoadFromPathEvent->operator()(mEmblemPath);
 		put(settings->h2ArmorEmblemToggle, true);
 
 		std::erase(mReassertAtLevel, nullptr);
@@ -241,6 +246,7 @@ public:
 	BounceMode(std::shared_ptr<SettingsStateAndEvents> settings, std::shared_ptr<IMessagesGUI> messages, std::shared_ptr<IMCCStateHook> mccStateHook, const std::string& hcmDirPath)
 		: settingsWeak(settings), messagesWeak(messages), mccStateHookWeak(mccStateHook),
 		mColourPresetPath((std::filesystem::path(hcmDirPath) / "armour_colours" / kColourPresetFile).wstring()),
+		mEmblemPath((std::filesystem::path(hcmDirPath) / "armour_colours" / "emblems" / kEmblemFile).wstring()),
 		mBounceCallback(settings->bounceModeToggle->valueChangedEvent, [this](bool& on) { onToggle(false, on); }),
 		mSeason7BounceCallback(settings->season7BounceModeToggle->valueChangedEvent, [this](bool& on) { onToggle(true, on); }),
 		mMCCStateCallback(mccStateHook->getMCCStateChangedEvent(), [this](const MCCState& s) { onMCCStateChanged(s); })

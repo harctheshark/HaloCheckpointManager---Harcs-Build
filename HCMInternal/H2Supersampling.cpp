@@ -183,15 +183,17 @@ private:
 
 	static bool scaledNow() { return sApplied.load(std::memory_order_relaxed) > 1.f && tUnscaled == 0; }
 
-	// a scaled screen coordinate back to the window (x = a left / right word, else top / bottom): the exact window size for
-	// the exact target size, otherwise / the axis's factor
+	// a scaled screen coordinate back to the window (x = a left / right word by its position, else top / bottom): the full
+	// target width / height becomes the window's BY VALUE, whatever slot it is in (the second half of halo2+0x165C290, the
+	// HUD's anchor bounds, may not use the top, left, bottom, right order - with different X / Y overscan a wrong guess
+	// spread the HUD sideways), otherwise / the axis's factor
 	static int16_t toWindow(int16_t v, bool x)
 	{
 		if (h2os::gActive.load(std::memory_order_acquire))
 		{
 			const h2os::Layout& L = h2os::gLayout;
-			if (x && v == (int16_t)L.targetW) return (int16_t)L.windowW;
-			if (!x && v == (int16_t)L.targetH) return (int16_t)L.windowH;
+			if (v == (int16_t)L.targetW) return (int16_t)L.windowW;
+			if (v == (int16_t)L.targetH) return (int16_t)L.windowH;
 		}
 		const float f = x ? sAppliedX.load() : sAppliedY.load();
 		return (int16_t)std::lround(v / (f > 0.f ? f : 1.f));
@@ -262,13 +264,22 @@ private:
 			<< " y (render " << (int)((float)(int)w * scaledX) << "x" << (int)((float)(int)h * scaledY) << ")";
 		if (H2SupersamplingImpl* self = sSelf.load())
 		{
-			r = self->mRectHook->getInlineHook().call<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, float, float>(w, h, offX, offY, a5, a6, uiScale, scaledX);
+			// The caller sub_180954DD0 passes WINDOW-pixel offsets: offX = the side inset of the HUD's safe area on screens wider than
+			// 16:9 (440 px at 3440x1440), offY, and the 1920x1200 HUD canvas offsets a5 / a6. The engine combines them with the
+			// SCALED render size (its inner / safe rect +0x1994868 = {offY, offX, height - offY, width - offX}, which becomes the HUD
+			// anchor bounds, halo2+0x165C290 words 4..7), so they must be in render pixels too - otherwise dividing back to the
+			// window shrank only the inset and the HUD moved toward the screen edges (user screenshots 2026-11-27: left / right
+			// overscan only - the vertical offsets are 0). Supersampling had the same latent error.
+			const float fxs = (scaleOk && renderScale > 0.f) ? scaledX / renderScale : 1.f, fys = (scaleOk && renderScale > 0.f) ? scaledY / renderScale : 1.f;
+			const int64_t offXs = (int64_t)std::lround((double)(int16_t)offX * fxs), offYs = (int64_t)std::lround((double)(int16_t)offY * fys);
+			const int64_t a5s = (int64_t)std::lround((double)(int16_t)a5 * fxs), a6s = (int64_t)std::lround((double)(uint16_t)a6 * fys);
+			r = self->mRectHook->getInlineHook().call<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, float, float>(w, h, offXs, offYs, a5s, a6s, uiScale, scaledX);
 			// the engine made both sizes with the X scale: the height again with the Y scale (its own formula and rounding)
 			if (scaledY != scaledX)
 				if (const HMODULE mod = GetModuleHandleW(L"halo2.dll"))
 				{
 					const int16_t hh = (int16_t)(int)((float)(int)h * scaledY);
-					const int16_t inner = (int16_t)(hh - (int16_t)offY);
+					const int16_t inner = (int16_t)(hh - (int16_t)offYs);
 					safeCopy((uint8_t*)mod + kRenderHeightRva, &hh, 2);
 					safeCopy((uint8_t*)mod + kRenderInnerBottomRva, &inner, 2);
 				}
@@ -299,7 +310,7 @@ private:
 		++sInFlight;
 		const uintptr_t ret = (uintptr_t)_ReturnAddress();
 		uint32_t v = 0;
-		if (H2SupersamplingImpl* self = sSelf.load()) v = self->mWinHHook->getInlineHook().call<uint32_t>();
+		if (H2SupersamplingImpl* self = sSelf.load()) v = self->mWinHHook->getInlineHook().unsafe_call<uint32_t>();
 		if (scaledNow()) v = scaledSize(v, false);
 		else if (tFinalPass > 0 && h2os::gActive.load(std::memory_order_acquire) && isFinalQuadCaller(ret)) v = (uint32_t)h2os::gLayout.targetH;
 		--sInFlight;
@@ -311,7 +322,7 @@ private:
 		++sInFlight;
 		const uintptr_t ret = (uintptr_t)_ReturnAddress();
 		uint32_t v = 0;
-		if (H2SupersamplingImpl* self = sSelf.load()) v = self->mWinWHook->getInlineHook().call<uint32_t>();
+		if (H2SupersamplingImpl* self = sSelf.load()) v = self->mWinWHook->getInlineHook().unsafe_call<uint32_t>();
 		if (scaledNow()) v = scaledSize(v, true);
 		else if (tFinalPass > 0 && h2os::gActive.load(std::memory_order_acquire) && isFinalQuadCaller(ret)) v = (uint32_t)h2os::gLayout.targetW;
 		--sInFlight;
@@ -398,14 +409,20 @@ private:
 			if (safeCopy(&top, m + kRenderTopRva, 2) && safeCopy(&bot, m + kRenderBottomRva, 2) && safeCopy(&noClamp, m + kHudNoClampRva, 8)
 				&& safeCopy(&k2C, m + kHudScaleRva, 4) && safeCopy(&k28, m + kHudWidgetScaleRva, 4) && safeCopy(&margin, m + kHudMarginRva, 4))
 			{
-				float s = ((float)(bot - top) / f) / 960.f;
+				// the window height: EXACTLY the window's when the render height is the layout's (2026-11-28: 1440 x 1.3 truncates to
+				// 1871 and 1871 / 1.3 = 1439.2 - the HUD scale came out 1.4992 instead of 1.5 and the margin 71.96 instead of 72, a
+				// small HUD shift the user saw with top / bottom overscan)
+				const int renderH = bot - top;
+				float winH = (float)renderH / f;
+				if (h2os::gActive.load(std::memory_order_acquire) && renderH == h2os::gLayout.targetH) winH = (float)h2os::gLayout.windowH;
+				float s = winH / 960.f;
 				if (noClamp == 0 && s <= 1.f) s = 1.f;   // the engine's clamp
 				const float ratio = k2C != 0.f ? k28 / k2C : 0.8f;   // 0.9 / 0.8 / 1.0 by a setting
-				const float n2C = s, n28 = s * ratio, nMargin = margin / f;
+				const float n2C = s, n28 = s * ratio, nMargin = renderH > 0 ? margin * winH / (float)renderH : margin / f;
 				safeCopy(m + kHudScaleRva, &n2C, 4);
 				safeCopy(m + kHudWidgetScaleRva, &n28, 4);
 				safeCopy(m + kHudMarginRva, &nMargin, 4);
-				PLOG_INFO << "Halo 2 supersampling: HUD scale " << k2C << " / " << k28 << " -> " << n2C << " / " << n28 << " (window height " << (bot - top) / f << ")";
+				PLOG_INFO << "Halo 2 supersampling: HUD scale " << k2C << " / " << k28 << " -> " << n2C << " / " << n28 << " (window height " << winH << ")";
 			}
 		}
 		--sInFlight;
@@ -534,7 +551,7 @@ private:
 					if (!s_said) { s_said = true; PLOG_INFO << "Halo 2 supersampling: the final pass samples the frame with a linear filter (2x2 average)"; }
 				}
 			}
-			r = self->mPixelShaderHook->getInlineHook().call<int64_t, int32_t>(index);
+			r = self->mPixelShaderHook->getInlineHook().unsafe_call<int64_t, int32_t>(index);
 		}
 		--sInFlight;
 		return r;

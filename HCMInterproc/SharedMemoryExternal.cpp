@@ -274,7 +274,7 @@ SharedMemoryExternal::SharedMemoryExternal(bool CPnullData,
 		// I got this wrong the first time and handed it the raw descriptor. Windows then read a
 		// SECURITY_DESCRIPTOR as though it were a SECURITY_ATTRIBUTES - nLength garbage, lpSecurityDescriptor
 		// garbage - and SILENTLY created the file with the token's DEFAULT DACL instead:
-		//     hurri:(F)  SYSTEM:(F)  LogonSessionId_0_xxxx:(RX)      <- no ALL APPLICATION PACKAGES
+		//     <user>:(F)  SYSTEM:(F)  LogonSessionId_0_xxxx:(RX)      <- no ALL APPLICATION PACKAGES
 		// No error anywhere; shared memory creation still logged "Success!". The only symptom was
 		// HCMInternal dying in the sandbox with "interprocess_exception: Access is denied" before it could
 		// open a log, which reads like an injection failure and is nothing of the sort.

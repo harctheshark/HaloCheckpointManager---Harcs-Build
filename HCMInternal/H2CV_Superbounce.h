@@ -31,6 +31,8 @@ namespace h2cv::sb
 		bool highlight = false;    // possible monster bounces on the whole map (WIP)
 		bool keepCharge = false;   // a crouch charge survives checkpoints and reverts
 		bool forceCharge = false;  // the pair with the level held at -3 no matter what (overrides keepCharge)
+		bool chargeAfterRevert = false;   // Halo 2: forceCharge for chargeAfterRevertSecs of game time after each revert (2026-11-28)
+		float chargeAfterRevertSecs = 5.f;
 		bool gen3 = false;         // Halo 3 / ODST / Reach: player from h3sb.dll, the active bsp set; Halo 2-only parts off (2026-11-02)
 		bool reach = false;        // Halo: Reach (gen3 is set too): the bsps are read from tag memory on a worker thread (2026-11-04)
 		bool h4 = false;           // Halo 4 (gen3 and reach set too): the Reach worker with the Halo 4 reader, Halo 4's own player (2026-11-21)

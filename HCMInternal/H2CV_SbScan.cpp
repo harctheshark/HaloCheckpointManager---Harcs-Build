@@ -244,13 +244,15 @@ namespace h2cv::sbscan
 						const double d0 = TAU * rhs[i] - DAMP * dot(a, v), d1 = TAU * rhs[i + 1] - DAMP * dot(b, v);
 						const double det = 1.0 - cp * cp;
 						const double l0 = (d0 - cp * d1) / det;
-						if (l0 <= 0) { if (d1 > 0) v = v + b * d1; }
-						else
-						{
-							const double l1 = (d1 - cp * d0) / det;
-							if (l1 > 0) v = v + a * l0 + b * l1;
-							else if (d0 > 0) v = v + a * d0;
-						}
+						// Havok's op 3 (Xbox 0x31c940, matched source in the 2026-12-03 drop; same in MCC sub_1809E6CD0):
+						// both coupled impulses > 0 -> both; else row 1 ALONE if the coupled row 0 was <= 0 and row 1 pushes;
+						// every other case falls to row 0 ALONE. (Before 2026-12-03 the port dropped that last fallback when
+						// l0 <= 0 and d1 <= 0 - possible only with opposing normals, n0 . n1 < 0.) Scoreboard: still 1,518 of
+						// 1,518; on the 50 falls it changes, launch-speed error vs the game 0.090 -> 0.012 u/s (worst 0.96 -> 0.03).
+						const double l1 = (d1 - cp * d0) / det;
+						if (l0 > 0 && l1 > 0) v = v + a * l0 + b * l1;
+						else if (l0 <= 0 && d1 > 0) v = v + b * d1;
+						else if (d0 > 0) v = v + a * d0;
 						i += 2;
 					}
 					else

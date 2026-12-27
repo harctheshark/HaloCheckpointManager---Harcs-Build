@@ -52,6 +52,13 @@ namespace h2os
 		rect[1] += sx * (float)(L.targetW - L.innerW - L.offX);
 		rect[3] += sy * (float)L.offY;                          // top
 		rect[2] -= sy * (float)(L.targetH - L.innerH - L.offY);  // bottom
+		// The frustum builder sub_1807DF7A0 keeps the camera's VERTICAL field of view and makes the horizontal one = vertical x
+		// the VIEW's width / height - the target's shape. With different left/right and top/bottom overscan that shape is wider
+		// than the window's, so the engine already widened the view by targetAspect / windowAspect: take that back out (the
+		// user's screenshots 2026-11-27: 4 % / 2 % squished the world sideways). Equal overscan: k = 1.
+		const double k = ((double)L.innerW * (double)L.targetH) / ((double)L.innerH * (double)L.targetW);
+		rect[0] = (float)(rect[0] * k);
+		rect[1] = (float)(rect[1] * k);
 		return true;
 	}
 }

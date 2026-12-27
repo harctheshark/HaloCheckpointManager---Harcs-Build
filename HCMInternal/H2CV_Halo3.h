@@ -2,7 +2,7 @@
 // Halo 3 (halo3.dll) and Halo 3: ODST (halo3odst.dll), MCC build 1.3528 - game + Havok 4.5 access.
 //   halo3.dll     md5 3dd4e0b3339fb017e2cc52620a1a3e08  PE timestamp 0x68A0EDFC  SizeOfImage 0x4768000
 //   halo3odst.dll md5 35e70ec3b380110eb542e965c76e0104  PE timestamp 0x68A0F232  SizeOfImage 0x4797000
-// Static RE: C:\Users\hurri\Documents\Halo Mod And Tools\H3 ODST Collision Viewer Research\REPORT_H3_ODST.md and the notes in
+// Static RE: %USERPROFILE%\Documents\Halo Mod And Tools\H3 ODST Collision Viewer Research\REPORT_H3_ODST.md and the notes in
 // "H3 ODST Collision Viewer Work\NOTES.md". Every offset is per game (struct Layout in Halo3.cpp) - ODST is the same engine code
 // with shifted offsets, never port by offset. All reads are SEH-guarded (Mem.h).
 //

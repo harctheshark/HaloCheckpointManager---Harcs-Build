@@ -1772,6 +1772,20 @@ public:
 			[](bool in) { return true; },
 			nameof(collisionViewerSuperbounceForceCharge)
 		);
+	// 2026-11-28 (user: "Charge After Revert ... gives a charge that stays for X amount of time after a revert, between 1-10
+	// seconds, default 5, on with bounce mode"): Force Charged state, but only for this long after each revert (game time)
+	std::shared_ptr<BinarySetting<bool>> collisionViewerSuperbounceChargeAfterRevert = std::make_shared<BinarySetting<bool>>
+		(
+			false,
+			[](bool in) { return true; },
+			nameof(collisionViewerSuperbounceChargeAfterRevert)
+		);
+	std::shared_ptr<BinarySetting<float>> collisionViewerSuperbounceChargeAfterRevertSeconds = std::make_shared<BinarySetting<float>>
+		(
+			5.f,
+			[](float in) { return in >= 1.f && in <= 10.f; },
+			nameof(collisionViewerSuperbounceChargeAfterRevertSeconds)
+		);
 	std::shared_ptr<BinarySetting<bool>> collisionViewerInfoSuperbounce = std::make_shared<BinarySetting<bool>>
 		(
 			true,
@@ -5307,6 +5321,8 @@ public:
 		collisionViewerSuperbounceHighlight,
 		collisionViewerSuperbounceKeepCharge,
 		collisionViewerSuperbounceForceCharge,
+		collisionViewerSuperbounceChargeAfterRevert,
+		collisionViewerSuperbounceChargeAfterRevertSeconds,
 		collisionViewerInfoSuperbounce,
 		oobBarAnchorCorner,
 		oobBarScreenOffset,

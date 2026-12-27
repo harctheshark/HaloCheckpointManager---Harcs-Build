@@ -898,6 +898,8 @@
 			((collisionViewerSuperbounceHighlightGUI, (Halo2, Halo3, Halo3ODST, HaloReach, Halo4)))\
 			((collisionViewerSuperbounceKeepChargeGUI, (Halo2, Halo3, Halo3ODST, HaloReach)))\
 			((collisionViewerSuperbounceForceChargeGUI, (Halo2, Halo3, Halo3ODST, HaloReach, Halo4)))\
+			((collisionViewerSuperbounceChargeAfterRevertGUI, (Halo2)))\
+			((collisionViewerSuperbounceChargeAfterRevertSecondsGUI, (Halo2)))\
 			((collisionViewerSuperbounceSettingsGUI, (Halo2, Halo3, Halo3ODST, HaloReach, Halo4)))\
 			((collisionViewerInfoSuperbounceGUI, (Halo2, Halo3, Halo3ODST, HaloReach, Halo4)))\
 			((oobBarSettingsGUI, (Halo2, Halo3, Halo3ODST, HaloReach)))\

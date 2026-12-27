@@ -1859,6 +1859,8 @@ namespace h2cv
 		sb::Options o;
 		o.on = settings.superbounce;                  // off: only the charge options run (nothing drawn)
 		o.forceCharge = settings.sbForceCharge;
+		o.chargeAfterRevert = settings.sbChargeAfterRevert;
+		o.chargeAfterRevertSecs = settings.sbChargeAfterRevertSecs.load();
 		o.seamText = settings.sbSeamText;
 		o.debounce = settings.sbDebounce;
 		o.monsterFinder = settings.sbMonsterFinder;

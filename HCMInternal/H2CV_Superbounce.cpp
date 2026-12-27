@@ -55,7 +55,10 @@ namespace h2cv::sb
 		inline v3 norm(v3 a) { const float l = len(a); return l > 1e-12f ? a * (1.f / l) : v3{ 0.f, 0.f, 0.f }; }
 
 		// this frame's output and settings (frame() points / fills them)
-		Output* g_out = nullptr;
+		// PER THREAD (2026-11-27): the bounce predictor runs on its own worker thread for Halo 2 (sb_worker_*), the render thread
+		// only captures the game state and draws the newest result - each thread fills its own output / panel / state copies
+		thread_local Output* g_out = nullptr;
+		thread_local bool g_sb_in_worker = false;   // true on the predictor worker: no game memory, no level copy (the render thread does those)
 		struct s_settings_sb { bool superbounce = true, superbounce_record = false, superbounce_gaps = false, superbounce_seam_text = true, superbounce_debounce = true, superbounce_spots = true, superbounce_predicted = true, superbounce_seams = true, superbounce_monster_finder = true, superbounce_monster_only = false, superbounce_monster_rings = true;
 			bool predicted_heights = false, predicted_hide_narrow = false, spotscan_slow = false, spotscan_curtick = false; float spotscan_radius = 64.f; } g_settings;
 		bool g_sb_lines_off = false;   // sb_draw_predicted's labels-only pass (its lines come from a cache)
@@ -70,20 +73,20 @@ namespace h2cv::sb
 		void text(v3 p, ImU32 c, const char* t) { if (g_out) g_out->labels.push_back({ h2::Vec3{ p.x, p.y, p.z }, c, t }); }
 		// the Info panel's superbounce section and the HUD's charge state
 		struct s_sb_line { ImVec4 c; std::string t; };
-		std::vector<s_sb_line> g_sb_panel;
+		thread_local std::vector<s_sb_line> g_sb_panel;
 		// time spent per part this frame (ms) - the readout names the parts of the worst frame of each second
 		enum { SBT_BSP, SBT_OBJ, SBT_LEARN, SBT_PATH, SBT_SEAMS, SBT_DEBOUNCE, SBT_SPOTS, SBT_CHARGE, SBT_STATE, SBT_N, SBT_SB = SBT_N };
 		const char* const k_sbt_name[SBT_N] = { "bsp", "objects", "learning", "path", "seams", "debounce", "spots", "charge", "state" };
-		double g_sbt_sb = 0;   // draw_superbounce in all (its timed parts are inside it)
+		thread_local double g_sbt_sb = 0;   // draw_superbounce in all (its timed parts are inside it)
 		size_t g_sb_obj_tris = 0; int g_sb_obj_rebuilds = 0;   // object triangles; rebuilds that changed something (readout)
 		size_t g_sb_obj_out = 0;     // objects left out while they move (readout)
 		size_t g_sb_obj_unbaked = 0, g_sb_obj_bodies = 0;   // left out: scenery with no player collision; crates / machines
 		std::string g_sb_movers;     // the last object left out for moving (readout)
-		double g_sbt[SBT_N] = {};
+		thread_local double g_sbt[SBT_N] = {};
 		double sb_qpc_ms() { static double f = 0; if (f == 0) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); f = 1000.0 / (double)q.QuadPart; } LARGE_INTEGER t; QueryPerformanceCounter(&t); return (double)t.QuadPart * f; }
 		struct SbTimer { int k; double t0; explicit SbTimer(int k_) : k(k_), t0(sb_qpc_ms()) {} ~SbTimer() { g_sbt[k] += sb_qpc_ms() - t0; } };
-		int g_sb_hud = -1;
-		float g_sb_speed_now = -1.f;     // your speed this frame (u/s) for the HUD; -1 = none
+		thread_local int g_sb_hud = -1;
+		thread_local float g_sb_speed_now = -1.f;     // your speed this frame (u/s) for the HUD; -1 = none
 
 		// XInput, loaded at run time (the stick, for air control)
 		typedef DWORD(WINAPI* t_xinput_get_state)(DWORD, XINPUT_STATE*);
@@ -150,7 +153,7 @@ namespace h2cv::sb
 		bool g_gen3 = false;   // Halo 3 / ODST (2026-11-02): h3sb.dll player, the active bsp set; no Halo 2 memory (also true for Reach)
 		bool g_reach = false;  // Halo: Reach (2026-11-04): g_gen3 too; differs only in the geometry source (a worker reads the tag memory), the map file / key salt
 		bool g_h4 = false;     // Halo 4 (2026-11-21): g_gen3 and g_reach too - the Reach worker with the Halo 4 reader (h4::), Halo 4's own player (no h3sb)
-		s_sb_state g_sbs;
+		thread_local s_sb_state g_sbs;
 	}
 	/* ---- Superbounce viewer ----
 	   How a superbounce launches (halo2.exe; details and evidence in superbounce-handoff-validated.md):
@@ -2587,6 +2590,7 @@ namespace h2cv::sb
 
 		void sb_bsp_update()
 		{
+			if (g_sb_in_worker) return;   // the predictor worker never reads the shared CollisionWorld: the render thread copies the level while the worker is idle
 			SbTimer sbt_(SBT_BSP);
 			// HCM: the resident structure bsp's collision (CollisionWorld) and its instanced geometry, rebuilt on every bsp load
 			static uintptr_t s_id = 0;
@@ -3139,10 +3143,54 @@ namespace h2cv::sb
 			}
 			fclose(f);
 		}
+		// ---- the game state the predictor reads, captured on the RENDER thread (2026-11-27) ----
+		// The predictor (draw_superbounce) runs on its own worker for Halo 2 so it adds nothing to the frame (user: "ZERO extra
+		// rendering time ... steady 240 fps, play nice with TAA and GSYNC"). These are its only reads of live game memory; the
+		// render thread takes them into a snapshot before handing the tick over, and the worker reads the snapshot (g_cap).
+		// The recorder's reads too (rec: recording and charged) - its file is written by the worker.
+		struct s_sb_capture
+		{
+			float sweep = 0.f;                   // h2::entitySweepThreshold
+			bool charged = false;                // sb_charged
+			std::vector<s_sb_pair> live;         // sb_read_pairs at the feet + 0.36
+			float sx = 0.f, sy = 0.f; int keys = 0;   // sb_read_input
+			std::vector<s_sb_contact> contacts;  // sb_read_contacts (charged only - only a launch tick and the recorder use them)
+			h2::Capsule cap{};                   // h2::entityCapsule
+			// the recorder (sb_log_tick / sb_log_pill)
+			bool rec = false;
+			bool pairFound = false; int32_t pairS = 0; std::vector<h2::Child> kids;   // the pair with the level and its collision helpers
+			bool pillOk = false; float pm[0x60 / 4] = {}, porg[4] = {}, psw[4] = {}, pa[4] = {}, pb[4] = {};   // the pill's motion / shape
+		};
+		thread_local const s_sb_capture* g_cap = nullptr;   // set on the worker; null = read the game directly (render thread)
+
+		// the pill's raw motion / shape floats (sb_log_pill's "K" line) - on the render thread
+		bool sb_read_pill(uintptr_t own, float* m, float* org, float* sw, float* a, float* b)
+		{
+			const uintptr_t motion = mem::q(own + 0x68), shape = mem::q(own + 0x18);
+			if (!mem::okp(motion) || !mem::copy(m, motion + 0x50, 0x60)) return false;
+			mem::copy(org, motion + 0xC0, 4 * sizeof(float));
+			uintptr_t cap = shape;
+			const uintptr_t hb = h2::base();
+			if (mem::okp(shape) && mem::q(shape) == hb + 0xB6E468) { mem::copy(sw, shape + 0x20, 4 * sizeof(float)); cap = mem::q(shape + 0x40); }
+			if (mem::okp(cap)) { mem::copy(a, cap + 0x20, 4 * sizeof(float)); mem::copy(b, cap + 0x30, 4 * sizeof(float)); }
+			return true;
+		}
+
 		void sb_log_pill(uint32 tick, uintptr_t own)
 		{
 			sb_dump_map_if_new();
 			if (!own) return;
+			if (g_cap)
+			{
+				// the worker: the render thread's capture
+				if (!g_cap->rec || !g_cap->pillOk) return;
+				const float* m = g_cap->pm; const float* org = g_cap->porg; const float* sw = g_cap->psw; const float* a = g_cap->pa; const float* b = g_cap->pb;
+				fprintf(g_sb_log, "K,%u,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n", (unsigned)tick,
+					org[0], org[1], org[2], m[(0x80 - 0x50) / 4], m[(0x84 - 0x50) / 4], m[(0x88 - 0x50) / 4], m[(0x70 - 0x50) / 4], m[(0x74 - 0x50) / 4], m[(0x78 - 0x50) / 4],
+					m[0], m[1], m[2], sw[0], sw[1], sw[2], m[(0x8C - 0x50) / 4], m[(0x7C - 0x50) / 4], m[4] * m[4] + m[5] * m[5] + m[6] * m[6],
+					a[2], b[2], a[3], a[0], a[1], b[0], b[1]);
+				return;
+			}
 			const uintptr_t motion = mem::q(own + 0x68), shape = mem::q(own + 0x18);
 			float m[0x60 / 4] = {}, sw[4] = {}, a[4] = {}, b[4] = {};
 			if (!mem::okp(motion) || !mem::copy(m, motion + 0x50, sizeof(m))) return;   // +0x50 v, +0x60 w, +0x70 prev com, +0x80 com, +0x90.. rot, (+0xC0 origin read below)
@@ -3161,7 +3209,7 @@ namespace h2cv::sb
 		void sb_log_tick(uint32 tick, int tps, v3 feet, v3 vel, bool charged, bool airborne, uintptr_t own, float dvz, v3 dvh, float best_factor)
 		{
 			std::vector<s_sb_contact> cs;
-			if (own) sb_read_contacts(own, cs);
+			if (own) { if (g_cap) cs = g_cap->contacts; else sb_read_contacts(own, cs); }
 			float best = 1.f; const s_sb_seam* ns = nullptr;          // the seam nearest your feet, within 1 wu
 			for (const s_sb_seam& sm : g_sbb.seams)
 			{
@@ -3172,7 +3220,7 @@ namespace h2cv::sb
 			if (ns) { sd = norm(ns->b - ns->a); n0 = g_sbb.surf[ns->s0].n; n1 = g_sbb.surf[ns->s1].n; }
 			const v3 sp = ns ? sb_closest_on_segment(feet, ns->a, ns->b) : v3{ 0.f, 0.f, 0.f };
 			float sx = 0.f, sy = 0.f; int keys = 0;
-			if (!g_gen3) sb_read_input(sx, sy, keys);
+			if (!g_gen3) { if (g_cap) { sx = g_cap->sx; sy = g_cap->sy; keys = g_cap->keys; } else sb_read_input(sx, sy, keys); }
 			if (!g_sb_fins_logged)
 			{
 				for (size_t i = 0; i < g_sbb.fins.size(); ++i)
@@ -3209,16 +3257,22 @@ namespace h2cv::sb
 					c.slot[0], c.slot[1], c.slot[2], c.slot[3], c.slot[4], c.slot[5], (unsigned)c.flag, (unsigned)c.partner);
 			// the collision helpers of your pair with the level (one per nearby triangle): in contact, or within 0.5 wu by their TIM
 			{
-				const h2::PairInfo pr = h2::findBspPair(own);
-				std::vector<h2::Child> kids;
-				if (pr.found && h2::readChildren(pr.agent, kids))
+				std::vector<h2::Child> kids; bool have = false; int32_t pairS = 0;
+				if (g_cap) { have = g_cap->rec && g_cap->pairFound; if (have) { kids = g_cap->kids; pairS = g_cap->pairS; } }
+				else
+				{
+					const h2::PairInfo pr = h2::findBspPair(own);
+					have = pr.found && h2::readChildren(pr.agent, kids);
+					pairS = (int32_t)pr.S;
+				}
+				if (have)
 					for (const h2::Child& k : kids)
 						if (k.manifold > 0 || std::fabs(k.tim) < 0.5f)
 						{
 							v3 fn{ 0.f, 0.f, 0.f };
 							sb_face_normal(k.key, fn);
 							fprintf(g_sb_log, "H,%u,%d,%08x,%d,%.4f,%.4f,%.4f,%.5f,%d,%.4f,%.4f,%.4f\n", (unsigned)tick, 0, (unsigned)k.key, (int)k.manifold,
-								k.normal.x, k.normal.y, k.normal.z, k.tim, (int)pr.S, fn.x, fn.y, fn.z);
+								k.normal.x, k.normal.y, k.normal.z, k.tim, (int)pairS, fn.x, fn.y, fn.z);
 							sb_log_helper_surface(tick, k.key);
 						}
 			}
@@ -5035,6 +5089,27 @@ namespace h2cv::sb
 			if (g_settings.superbounce_seam_text) for (size_t i = 0; i < labs.size() && i < 3; ++i) text(labs[i].at, labs[i].c, labs[i].t.c_str());
 		}
 
+		void sb_capture(s_sb_capture& c)
+		{
+			const uintptr_t own = g_sbs.ent;
+			if (g_gen3 || !own) return;
+			c.sweep = h2::entitySweepThreshold(own);
+			c.charged = sb_charged(own);
+			sb_read_pairs(own, g_sbs.feet + v3{ 0.f, 0.f, 0.36f }, c.live);
+			sb_read_input(c.sx, c.sy, c.keys);
+			if (c.charged) sb_read_contacts(own, c.contacts);
+			c.cap = h2::entityCapsule(own);
+			// the recorder logs charged ticks only (draw_superbounce decides which): its reads, whenever it could log this tick
+			if (g_settings.superbounce_record && c.charged)
+			{
+				c.rec = true;
+				const h2::PairInfo pr = h2::findBspPair(own);
+				c.pairFound = pr.found && h2::readChildren(pr.agent, c.kids);
+				c.pairS = (int32_t)pr.S;
+				c.pillOk = sb_read_pill(own, c.pm, c.porg, c.psw, c.pa, c.pb);
+			}
+		}
+
 		void draw_superbounce(int32 user)
 		{
 			if (user != 0 || !g_sbs.ok) return;                 // the local player only
@@ -5049,14 +5124,14 @@ namespace h2cv::sb
 			// the sweep threshold, from the pill itself (2026-11-16): it follows the collision "tickrate scalar", not the tick rate -
 			// 5.4465 u/s in stock MCC (Season 8+) even at 60 tick, tick-matched (10.893 at 60) with Season 7 physics. The viewer
 			// assumed tick-matched for every 60-tick game. Halo 3 / ODST / Reach (no Halo 2 pill to read): tick-matched as before.
-			g_sb_sweep_now = (!g_gen3 && own) ? h2::entitySweepThreshold(own) : 0.f;
+			g_sb_sweep_now = (!g_gen3 && own) ? (g_cap ? g_cap->sweep : h2::entitySweepThreshold(own)) : 0.f;
 			const float vsweep = g_sb_sweep_now > 0.f ? g_sb_sweep_now : k_sb_sweep_per_tick * (float)tps;
-			const bool charged = g_gen3 ? g_sbs.armed : (own && sb_charged(own));   // Gen3: h3sb's armed state (level -3)
+			const bool charged = g_gen3 ? g_sbs.armed : (own && (g_cap ? g_cap->charged : sb_charged(own)));   // Gen3: h3sb's armed state (level -3)
 			const v3 center = feet + v3{ 0.f, 0.f, 0.36f };
 
 			// live: the pairs Havok will couple at its next solve
 			std::vector<s_sb_pair> live;
-			if (own) sb_read_pairs(own, center, live);
+			if (own) { if (g_cap) live = g_cap->live; else sb_read_pairs(own, center, live); }
 			float live_best = 0.f;
 			for (const auto& pr : live) live_best = (std::max)(live_best, pr.factor);
 
@@ -5079,7 +5154,7 @@ namespace h2cv::sb
 					const v3 change = vh_now - g_sbl.prev_vhv;
 					const float step = k_sb_air_friction * dt, moved = len(change);
 					float sx = 0.f, sy = 0.f; int keys = 0;
-					if (!g_gen3) sb_read_input(sx, sy, keys);
+					if (!g_gen3) { if (g_cap) { sx = g_cap->sx; sy = g_cap->sy; keys = g_cap->keys; } else sb_read_input(sx, sy, keys); }
 					const bool stick = std::sqrt(sx * sx + sy * sy) > 0.25f || keys != 0;
 					v3 target = vh_now;
 					bool steering = false;
@@ -5124,7 +5199,7 @@ namespace h2cv::sb
 				if (can_launch && !forced && g_sbl.prev_vz < -2.f && (vel.z > 4.f || len(dvh) > 4.f))
 				{
 					std::vector<s_sb_contact> cs;
-					if (own) sb_read_contacts(own, cs);
+					if (own) { if (g_cap) cs = g_cap->contacts; else sb_read_contacts(own, cs); }
 					g_sbl.last_bounce = len(vel); g_sbl.last_bounce_until = tick + 2;   // its top speed: this tick or the next two
 					g_sbl.have_bounce = true; g_sbl.bounce_tick = tick; g_sbl.bounce_up = vel.z; g_sbl.bounce_down = -g_sbl.prev_vz; g_sbl.bounce_side = len(dvh);
 					++g_sb_streak;                                          // bounces in a row, and the level's record
@@ -5179,7 +5254,7 @@ namespace h2cv::sb
 			{
 				v3 ca = feet + v3{ 0.f, 0.f, k_sb_pill_r }, cb = feet + v3{ 0.f, 0.f, k_sb_pill_h - k_sb_pill_r };
 				float cr = k_sb_pill_r;
-				const h2::Capsule hc = own ? h2::entityCapsule(own) : h2::Capsule{};
+				const h2::Capsule hc = own ? (g_cap ? g_cap->cap : h2::entityCapsule(own)) : h2::Capsule{};
 				if (hc.ok && hc.r > 0.05f && hc.r < 1.f)
 				{
 					ca = v3{ hc.a.x, hc.a.y, hc.a.z }; cb = v3{ hc.b.x, hc.b.y, hc.b.z }; cr = hc.r;
@@ -6613,6 +6688,113 @@ namespace h2cv::sb
 		g_keep3.charged = g_sbs.armed;
 	}
 
+	// ================================================================================================================================
+	// THE PREDICTOR WORKER (2026-11-27, user: "i basically want it to add ZERO extra rendering time ... maybe 0.5ms at worst. i need
+	// to hold a steady 240 fps at all times, and play nice with TAA and GSYNC"). Profile while slanting: the path / landing
+	// prediction (sb_air_pos, sb_predict_landing, sb_blocked_g, sb_reach_ok) ran on Halo 2's render thread every tick.
+	// Halo 2 now: the render thread captures the game state (g_sbs + s_sb_capture) and the object triangles to use, hands them
+	// to this thread when it is idle (a new tick, an object change, or every 100 ms for settings / a paused game), and draws the
+	// newest finished result. Everything draw_superbounce computes and owns (learning, path, seams, landing, debounce finder,
+	// spots, the object set) lives on this thread; the shared CollisionWorld is copied (sb_bsp_update) only by the render thread
+	// and only while this thread is idle. The result is at most one tick behind the game. Halo 3 / ODST / Reach / Halo 4 and the
+	// recorder (it reads game memory while it logs) keep the old in-frame path.
+	// ================================================================================================================================
+	namespace
+	{
+		struct s_sb_job
+		{
+			s_sb_state sbs; s_sb_capture cap;
+			bool objSet = false; std::vector<sb_tri> objTris; uint64_t objSig = 0;
+		};
+		struct s_sb_result
+		{
+			std::vector<LineVertex> thin, thick; std::vector<Label> labels; std::vector<s_sb_line> panel;
+			int hud = -1; float speed = -1.f; double ms = 0;
+		};
+		struct s_sb_worker
+		{
+			std::mutex m; std::condition_variable cv;
+			bool stop = false, hasJob = false; s_sb_job job;
+			std::shared_ptr<const s_sb_result> ready;
+			std::atomic<bool> busy{ false };
+			std::thread th;
+		};
+		std::unique_ptr<s_sb_worker> g_sbw;
+		bool g_sbw_failed = false;
+		// object set changes waiting for the next job (the render thread finds them; the worker applies them)
+		bool g_sbw_obj_pending = false; std::vector<sb_tri> g_sbw_obj_tris; uint64_t g_sbw_obj_sig = 0;
+
+		void sb_worker_main(s_sb_worker* w)
+		{
+			g_sb_in_worker = true;
+			for (;;)
+			{
+				s_sb_job job;
+				{
+					std::unique_lock lk(w->m);
+					w->cv.wait(lk, [&] { return w->stop || w->hasJob; });
+					if (w->stop) return;
+					job = std::move(w->job);
+					w->hasJob = false;
+				}
+				auto res = std::make_shared<s_sb_result>();
+				const double t0 = sb_qpc_ms();
+				Output o;
+				g_out = &o; g_sb_panel.clear(); g_sb_hud = -1; g_sb_speed_now = -1.f;
+				for (double& t : g_sbt) t = 0;
+				g_sbs = job.sbs; g_cap = &job.cap;
+				if (job.objSet)
+				{
+					const uint64_t before = g_sb_obj_sig;
+					sb_objects_set(job.objTris, job.objSig);
+					if (g_sb_obj_sig != before) ++g_sb_obj_rebuilds;
+				}
+				draw_superbounce(0);
+				g_out = nullptr; g_cap = nullptr;
+				res->thin = std::move(o.thin); res->thick = std::move(o.thick); res->labels = std::move(o.labels);
+				res->panel = g_sb_panel; res->hud = g_sb_hud; res->speed = g_sb_speed_now;
+				res->ms = sb_qpc_ms() - t0;
+				{ std::scoped_lock lk(w->m); w->ready = std::move(res); }
+				w->busy.store(false, std::memory_order_release);
+			}
+		}
+
+		// the worker, made on first use; null when it cannot be made (then the in-frame path runs)
+		s_sb_worker* sb_worker()
+		{
+			if (g_sbw) return g_sbw.get();
+			if (g_sbw_failed) return nullptr;
+			try
+			{
+				auto w = std::make_unique<s_sb_worker>();
+				w->th = std::thread(sb_worker_main, w.get());
+				g_sbw = std::move(w);
+				LOGF("bounce predictor: running on its own thread (the render thread only captures the game state and draws)");
+			}
+			catch (...) { g_sbw_failed = true; LOGF("bounce predictor: its thread could not be made - it runs in the frame"); return nullptr; }
+			return g_sbw.get();
+		}
+
+		bool sb_worker_idle() { return !g_sbw || !g_sbw->busy.load(std::memory_order_acquire); }
+
+		void sb_worker_stop()
+		{
+			if (!g_sbw) return;
+			{ std::scoped_lock lk(g_sbw->m); g_sbw->stop = true; }
+			g_sbw->cv.notify_all();
+			if (g_sbw->th.joinable()) g_sbw->th.join();
+			g_sbw.reset();
+			g_sbw_obj_pending = false; g_sbw_obj_tris.clear();
+		}
+
+		// the object set: applied at once in the frame path, handed to the next job on the worker path
+		void sb_objects_set_or_defer(bool worker, std::vector<sb_tri>&& tris, uint64_t sig)
+		{
+			if (!worker) { sb_objects_set(tris, sig); return; }
+			g_sbw_obj_tris = std::move(tris); g_sbw_obj_sig = sig; g_sbw_obj_pending = true;
+		}
+	}
+
 	void frame(const CollisionWorld& world, const Options& optIn, Output& out)
 	{
 		Options opt = optIn;
@@ -6704,11 +6886,14 @@ namespace h2cv::sb
 			}
 			if (!g_reach_status.empty()) sb_panel(ImVec4(1.f, 0.75f, 0.3f, 1.f), "%s", g_reach_status.c_str());
 		}
+		// the predictor on its own thread (see sb_worker_main): Halo 2 (the recorder too - its game reads are in the capture)
+		const bool useWorker = opt.on && !g_gen3 && !g_reach && !g_h4 && sb_worker() != nullptr;
+		if (!useWorker && g_sbw) sb_worker_stop();   // switching to the in-frame path: never both at once
 		if (opt.on && g_sbs.ok)
 		{
 			// scenery / crates / machines: their collision triangles (CollisionWorld's, world space) into the cache - after
 			// the level, rebuilt only when one of them moves or the set changes (positions quantised to 1 cm)
-			sb_bsp_update();
+			if (!useWorker || sb_worker_idle()) sb_bsp_update();   // the level copy only while the worker is idle
 			g_sbt[SBT_STATE] += sb_qpc_ms() - sbt_state0;
 			// OBJECTS: STILL ONES ONLY (2026-11-03). Each object (its run of triangles) is fingerprinted - positions to 1 cm, a
 			// slice of ~2048 triangles per frame, so the cost is flat (all at once was 5.75 ms on one frame and flickered G-Sync).
@@ -6724,7 +6909,7 @@ namespace h2cv::sb
 			static bool s_objs_on = true;
 			if (!opt.objects)
 			{
-				if (s_objs_on) { sb_objects_set({}, 2); s_objs_on = false; s_os.clear(); }
+				if (s_objs_on) { sb_objects_set_or_defer(useWorker, {}, 2); s_objs_on = false; s_os.clear(); }
 				g_sb_obj_tris = 0; g_sb_obj_out = 0;
 			}
 			else
@@ -6769,7 +6954,7 @@ namespace h2cv::sb
 			g_sb_obj_tris = 0; for (const auto& sp : SP) g_sb_obj_tris += sp.count;
 			const bool setChanged = SP.size() != s_span_count || g_sb_obj_tris != s_tri_count;
 			const bool timeBack = g_sbs.tick < s_obj_built_tick;
-			const bool rebuildNow = setChanged || timeBack || (g_sb_obj_sig == 0 && objTick);
+			const bool rebuildNow = setChanged || timeBack || (g_sb_obj_sig == 0 && objTick && !g_sbw_obj_pending);
 			if (!rebuildNow && !SP.empty())
 			{
 				// this frame's slice: whole objects, ~2048 triangles (at least one object), each object at most once
@@ -6826,25 +7011,88 @@ namespace h2cv::sb
 					}
 				}
 				g_sb_obj_out = nout;
-				const uint64_t before = g_sb_obj_sig;
-				sb_objects_set(tris, sig == 0 || sig == 2 ? 1 : sig);
-				if (g_sb_obj_sig != before) ++g_sb_obj_rebuilds;
+				if (useWorker) sb_objects_set_or_defer(true, std::move(tris), sig == 0 || sig == 2 ? 1 : sig);   // the worker applies it (and counts it)
+				else
+				{
+					const uint64_t before = g_sb_obj_sig;
+					sb_objects_set(tris, sig == 0 || sig == 2 ? 1 : sig);
+					if (g_sb_obj_sig != before) ++g_sb_obj_rebuilds;
+				}
 				s_obj_built_tick = g_sbs.tick; s_span_count = SP.size(); s_tri_count = g_sb_obj_tris; s_obj_dirty = false;
 			}
 			}
 		}
-		if (opt.on) { const double t0 = sb_qpc_ms(); draw_superbounce(0); g_sbt_sb = sb_qpc_ms() - t0; }
+		static double s_wk_ms = 0;   // the worker's last run (ms), for the readout
+		if (opt.on && useWorker)
+		{
+			// hand the worker this tick when it is idle (a new tick, an object change, or every 100 ms - settings, a paused game),
+			// then draw its newest result. The render thread's own cost here: the snapshot (once a tick) and copying the result.
+			s_sb_worker* w = g_sbw.get();
+			static uint32 s_job_tick = 0xFFFFFFFF; static ULONGLONG s_job_ms = 0;
+			const ULONGLONG nowMs = GetTickCount64();
+			if (sb_worker_idle() && (g_sbs.tick != s_job_tick || g_sbw_obj_pending || nowMs - s_job_ms >= 100))
+			{
+				s_sb_job job;
+				job.sbs = g_sbs;
+				if (g_sbs.ok) sb_capture(job.cap);
+				if (g_sbw_obj_pending)
+				{
+					job.objSet = true; job.objTris = std::move(g_sbw_obj_tris); job.objSig = g_sbw_obj_sig;
+					g_sbw_obj_tris.clear(); g_sbw_obj_pending = false;
+				}
+				s_job_tick = g_sbs.tick; s_job_ms = nowMs;
+				w->busy.store(true, std::memory_order_release);
+				{ std::scoped_lock lk(w->m); w->job = std::move(job); w->hasJob = true; }
+				w->cv.notify_one();
+			}
+			std::shared_ptr<const s_sb_result> r;
+			{ std::scoped_lock lk(w->m); r = w->ready; }
+			if (r)
+			{
+				s_wk_ms = r->ms;
+				if (g_sbs.ok)
+				{
+					out.thin.insert(out.thin.end(), r->thin.begin(), r->thin.end());
+					out.thick.insert(out.thick.end(), r->thick.begin(), r->thick.end());
+					out.labels.insert(out.labels.end(), r->labels.begin(), r->labels.end());
+					g_sb_panel.insert(g_sb_panel.end(), r->panel.begin(), r->panel.end());
+					g_sb_hud = r->hud; g_sb_speed_now = r->speed;
+				}
+			}
+		}
+		else if (opt.on) { const double t0 = sb_qpc_ms(); draw_superbounce(0); g_sbt_sb = sb_qpc_ms() - t0; }
 		{
 			SbTimer sbt_(SBT_CHARGE);
 			if (!g_gen3 && opt.forceCharge && g_sbs.ok) force_charge();          // charge options: halo2.dll memory
 			else if (!g_gen3 && opt.keepCharge && g_sbs.ok) keep_charge(out);
 			else if (g_gen3 && (opt.forceCharge || opt.keepCharge) && g_sbs.ok) gen3_charge(opt, out);   // Halo 3 / ODST: h3sb_arm
+			// Charge After Revert (2026-11-28, user): Force Charged state for a set time after each revert. A revert = the game tick
+			// going back on the same level (bsp); the time is game time (ticks), so a paused game does not use it up. The pair
+			// with the level comes back a moment after the revert - force_charge is simply repeated every frame of the window.
+			static uint32 s_car_last = 0, s_car_until = 0; static uintptr_t s_car_sbsp = 0;
+			if (!g_gen3 && opt.chargeAfterRevert && g_sbs.ok)
+			{
+				const uintptr_t sbsp = g_world ? g_world->sbspId() : 0;
+				const uint32 t = g_sbs.tick;
+				const int tps = g_sbs.tps > 0 ? g_sbs.tps : 30;
+				if (s_car_last != 0 && t < s_car_last && sbsp == s_car_sbsp)
+					s_car_until = t + (uint32)std::lround(std::clamp(opt.chargeAfterRevertSecs, 1.f, 10.f) * (float)tps);
+				s_car_last = t; s_car_sbsp = sbsp;
+				if (t < s_car_until)
+				{
+					if (!opt.forceCharge) force_charge();
+					if (opt.on) sb_panel(ImVec4(1.f, 0.35f, 0.35f, 1.f), "Charge After Revert: charged for %.1f s more", (float)(s_car_until - t) / (float)tps);
+				}
+			}
+			else if (!opt.chargeAfterRevert) { s_car_until = 0; s_car_last = 0; }
 		}
 		{
 			// HCM's own cost per frame, for spotting uneven frames (G-Sync flicker): average + worst over the last second
 			static double s_sum = 0, s_max = 0, s_avgShown = 0, s_maxShown = 0; static int s_n = 0; static ULONGLONG s_t0 = 0;
 			static double s_worst[SBT_N + 1] = {}, s_worstShown[SBT_N + 1] = {};
 			static int s_rebuildsShown = 0;
+			static double s_wkMax = 0, s_wkShown = 0;   // the predictor worker's worst run in the last second
+			s_wkMax = (std::max)(s_wkMax, s_wk_ms);
 			LARGE_INTEGER qpc1; QueryPerformanceCounter(&qpc1);
 			const double ms = (double)(qpc1.QuadPart - qpc0.QuadPart) * 1000.0 / (double)qpcF.QuadPart;
 			s_sum += ms; ++s_n;
@@ -6855,10 +7103,12 @@ namespace h2cv::sb
 				s_avgShown = s_n ? s_sum / s_n : 0; s_maxShown = s_max; for (int k = 0; k <= SBT_N; ++k) s_worstShown[k] = s_worst[k];
 				s_sum = 0; s_max = 0; s_n = 0; s_t0 = now;
 				s_rebuildsShown = g_sb_obj_rebuilds; g_sb_obj_rebuilds = 0;
+				s_wkShown = s_wkMax; s_wkMax = 0;
 			}
 			if (opt.on)
 			{
 				sb_panel(ImVec4(0.6f, 0.6f, 0.6f, 1.f), "viewer cost: %.2f ms a frame on average, worst %.2f ms (last second)", s_avgShown, s_maxShown);
+				if (useWorker) sb_panel(ImVec4(0.6f, 0.6f, 0.6f, 1.f), "  prediction on its own thread (not in the frame): worst %.2f ms a tick (last second)", s_wkShown);
 				std::string w = "  worst frame:";
 				for (int k = 0; k < SBT_N; ++k)
 					if (s_worstShown[k] >= 0.05) { char b[48]; snprintf(b, sizeof(b), " %s %.2f", k_sbt_name[k], s_worstShown[k]); w += b; }
@@ -6891,6 +7141,7 @@ namespace h2cv::sb
 
 	void reset()
 	{
+		sb_worker_stop();                                  // the predictor thread first: it owns everything cleared below
 		g_reach_gen.fetch_add(1);                          // a Reach build still running is stale (its result is dropped)
 		if (g_reach_job)
 		{

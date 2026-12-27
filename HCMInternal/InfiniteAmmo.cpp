@@ -85,7 +85,9 @@ namespace
 		}
 
 		// true = both sites read our bytes now. false = not possible (no halo2.dll yet, or another build: see isRefused).
-		bool apply()
+		// offGameThread: called from a GUI / hotkey thread (2026-11-27) - the game's threads are held while the two
+		// instructions change, as revert() does.
+		bool apply(bool offGameThread = false)
 		{
 			forgetStale();
 			if (applied) return true;
@@ -112,8 +114,17 @@ namespace
 			}
 			slots[0] = slots[1] = *(uint8_t*)(base + kFlagRVA);   // the game's own behaviour until the first set()
 			const int32_t dThrow = (int32_t)relThrow, dRefill = (int32_t)relRefill;
-			writeText(throwSite + kThrowDispOff, &dThrow, sizeof(dThrow));
-			writeText(refillSite + kRefillDispOff, &dRefill, sizeof(dRefill));
+			if (offGameThread)
+			{
+				ScopedThreadSuspender suspend;
+				writeText(throwSite + kThrowDispOff, &dThrow, sizeof(dThrow));
+				writeText(refillSite + kRefillDispOff, &dRefill, sizeof(dRefill));
+			}
+			else
+			{
+				writeText(throwSite + kThrowDispOff, &dThrow, sizeof(dThrow));
+				writeText(refillSite + kRefillDispOff, &dRefill, sizeof(dRefill));
+			}
 			applied = true;
 			PLOG_INFO << "Infinite Ammo grenade type: the two grenade checks (halo2+0x93C9E9 throw, +0x8FFF53 refill) now read HCM's bytes";
 			return true;
@@ -164,6 +175,7 @@ private:
 
 	// Halo 2 grenade type (see the note at the top). All optional: if any of it is missing the cheat is the plain flag.
 	H2GrenadeGate mGrenadeGate;
+	std::mutex mGateMutex;   // the game thread's tick and a GUI thread's prepareGrenadeGate both drive mGrenadeGate
 	std::weak_ptr<GetPlayerDatum> getPlayerDatumWeak;
 	std::weak_ptr<GetObjectAddress> getObjectAddressWeak;
 	std::unique_ptr<ScopedCallback<GameTickEvent>> mGameTickCallback;
@@ -184,6 +196,12 @@ private:
 			if (mccStateHook->isGameCurrentlyPlaying(mGame) == false) return;
 
 			PLOG_DEBUG << "onInfiniteAmmoToggle called, newValue: " << newValue;
+
+			// Frags / Plasmas only: the grenade checks must read HCM's bytes BEFORE the flag goes on. Waiting for the next game
+			// tick to patch them left a window (340 ms in the user's log, 2026-11-27) where the game's own refill read the real
+			// flag and gave every empty grenade type one grenade - "it gives me 1 plasma nade" with frags only.
+			if constexpr (gameT == GameState::Value::Halo2)
+				if (newValue) prepareGrenadeGate();
 
 			byte newFlagValue = newValue ? 1 : 0;
 			if (!infiniteAmmoFlag->writeData(&newFlagValue)) throw HCMRuntimeException(std::format("Failed to write infiniteAmmoFlag flag {}", MultilevelPointer::GetLastError()));
@@ -207,10 +225,21 @@ private:
 
 	}
 
+	// Frags / Plasmas only, from a GUI / hotkey thread: the two grenade checks read HCM's bytes now, with the refill off and
+	// the throw off until the next tick decides it (the tick also tops the chosen type up to 1)
+	void prepareGrenadeGate()
+	{
+		auto settings = settingsWeak.lock();
+		if (!settings || settings->infiniteAmmoGrenades->GetValue() == SettingsEnums::InfiniteAmmoGrenades::All) return;
+		std::scoped_lock lk(mGateMutex);
+		if (mGrenadeGate.apply(true)) mGrenadeGate.set(0, 0);
+	}
+
 	void onGrenadesChanged(SettingsEnums::InfiniteAmmoGrenades& g)
 	{
 		auto mccStateHook = mccStateHookWeak.lock();
 		if (!mccStateHook || mccStateHook->getCurrentMCCState().currentGameState != mGame) return;
+		if (g != SettingsEnums::InfiniteAmmoGrenades::All) prepareGrenadeGate();   // the same window when the type changes with the flag on
 		if (auto messagesGUI = messagesGUIWeak.lock())
 			messagesGUI->addMessage(std::format("Infinite Ammo grenades: {}.", g == SettingsEnums::InfiniteAmmoGrenades::All ? "all"
 				: g == SettingsEnums::InfiniteAmmoGrenades::Frags ? "frags only" : "plasmas only"));
@@ -222,6 +251,7 @@ private:
 		auto settings = settingsWeak.lock();
 		if (!settings) return;
 		const auto mode = settings->infiniteAmmoGrenades->GetValue();
+		std::scoped_lock lk(mGateMutex);   // prepareGrenadeGate may patch from a GUI thread
 		mGrenadeGate.forgetStale();
 		if (mode == SettingsEnums::InfiniteAmmoGrenades::All)
 		{

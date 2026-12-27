@@ -851,6 +851,12 @@ const std::map <GUIElementEnum, std::vector<OptionalCheatEnum>> GUIRequiredServi
 	{ GUIElementEnum::collisionViewerSuperbounceForceChargeGUI,
 		{OptionalCheatEnum::CollisionViewer}
 	},
+	{ GUIElementEnum::collisionViewerSuperbounceChargeAfterRevertGUI,
+		{OptionalCheatEnum::CollisionViewer}
+	},
+	{ GUIElementEnum::collisionViewerSuperbounceChargeAfterRevertSecondsGUI,
+		{OptionalCheatEnum::CollisionViewer}
+	},
 
 	{ GUIElementEnum::collisionViewerSuperbounceSettingsGUI,
 		{OptionalCheatEnum::CollisionViewer}

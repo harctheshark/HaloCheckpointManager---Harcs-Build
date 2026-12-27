@@ -39,6 +39,7 @@ void MCCStateHook::updateMCCState()
 		// load flag takes priority over mainmenu flag
 		PlayState currentPlayState = loadingFlag ? PlayState::Loading : (menuFlag ? PlayState::MainMenu : PlayState::Ingame);
 		PLOG_DEBUG << "read playstate: " << magic_enum::enum_name(currentPlayState);
+		sLastPlayState.store((int)currentPlayState, std::memory_order_release);
 		
 		byte currentLevelIDUnparsed;
 		if (!instance->levelIndicator->readData(&currentLevelIDUnparsed))

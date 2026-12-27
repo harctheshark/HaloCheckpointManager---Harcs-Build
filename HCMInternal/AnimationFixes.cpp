@@ -258,6 +258,16 @@ namespace
 	// Halo2 1.3528 hook sites + clean original bytes (for the "already statically patched?" guard).
 	// ============================================================================================
 	std::atomic_uintptr_t gHalo2Base = 0;
+	// halo2.dll's base NOW (2026-11-29): the hooks used to keep the first base they saw in gHalo2Base forever - after MCC
+	// reloaded halo2.dll at another address (a game switch / back to the menu) the re-attached hooks read through the old
+	// one: MCC crashed in crouchSightMidHook (HCMInternal+0x547378, AnimationFixes.cpp:651, 2026-11-29 04:20). The hooks
+	// only run while the dll is loaded, so asking each time is always right (a fraction of a microsecond).
+	inline uintptr_t halo2BaseNow()
+	{
+		const uintptr_t b = (uintptr_t)GetModuleHandleW(L"halo2.dll");
+		gHalo2Base.store(b, std::memory_order_relaxed);
+		return b;
+	}
 
 	// Fix 1 (.snap) codec dispatcher
 	constexpr uintptr_t kRvaSnap = 0x7DA419;
@@ -509,8 +519,7 @@ private:
 	// 'mov rcx,[out region]' and continues to the interpolate path).
 	static void rcktMidHook(safetyhook::Context& ctx)
 	{
-		uintptr_t base = gHalo2Base.load();
-		if (!base) { base = (uintptr_t)GetModuleHandleW(L"halo2.dll"); gHalo2Base.store(base); }
+		uintptr_t base = halo2BaseNow();
 		if (!base) return;
 
 		// GATE: only the rocket launcher's barrel-spin animation needs this; every other model (melee, weapon
@@ -558,8 +567,7 @@ private:
 		__int64 result = sCyclotronGateHook->getInlineHook().call<__int64, uint32_t, uint32_t*>(a1, a2);
 		if (result == 0 || (uint16_t)a1 != 0) return result; // only the elevator (object index 0)
 
-		uintptr_t base = gHalo2Base.load();
-		if (!base) { base = (uintptr_t)GetModuleHandleW(L"halo2.dll"); gHalo2Base.store(base); }
+		uintptr_t base = halo2BaseNow();
 		if (!base) return result;
 
 		const char* lvl = (const char*)(base + kRvaCurrentLevelCode);
@@ -629,8 +637,7 @@ private:
 	// Hook P @ interp populate: snapshot this player biped's current crouch. rax = unit ptr, edi = object index.
 	static void crouchPopulateMidHook(safetyhook::Context& ctx)
 	{
-		uintptr_t base = gHalo2Base.load();
-		if (!base) { base = (uintptr_t)GetModuleHandleW(L"halo2.dll"); gHalo2Base.store(base); }
+		uintptr_t base = halo2BaseNow();
 		if (!base) return;
 		uintptr_t unit = ctx.rax;
 		if (!unit || IsBadReadPtr((void*)(unit + kUnitCrouchOff), 4)) return;
@@ -645,8 +652,7 @@ private:
 	// fallback we touch nothing so the trampoline runs the original movss (raw crouch).
 	static void crouchSightMidHook(safetyhook::Context& ctx)
 	{
-		uintptr_t base = gHalo2Base.load();
-		if (!base) { base = (uintptr_t)GetModuleHandleW(L"halo2.dll"); gHalo2Base.store(base); }
+		uintptr_t base = halo2BaseNow();
 		if (!base) return;                                          // can't resolve -> raw movss
 		if (*(uint8_t*)(base + kRvaInterpEnabled) == 0) return;     // interpolation disabled -> raw
 		if (*(uint8_t*)(base + kRvaInterpInProgress) != 0) return;  // mid tick-update -> raw
@@ -732,8 +738,7 @@ private:
 
 			if (newValue)
 			{
-				uintptr_t base = gHalo2Base.load();
-				if (!base) { base = (uintptr_t)GetModuleHandleW(L"halo2.dll"); gHalo2Base.store(base); }
+				uintptr_t base = halo2BaseNow();
 
 				messagesGUI->addMessage("Animation Fixes ON:");
 
@@ -819,8 +824,7 @@ private:
 				// Fix 4: restore the FP legs jz only if WE patched it (leave a baked-in dll fix untouched)
 				if (mFpLegsPatchApplied)
 				{
-					uintptr_t base = gHalo2Base.load();
-					if (!base) { base = (uintptr_t)GetModuleHandleW(L"halo2.dll"); gHalo2Base.store(base); }
+					uintptr_t base = halo2BaseNow();
 					if (base && !IsBadReadPtr((void*)(base + kRvaFpLegsJz), 2))
 						writeTextBytes(base + kRvaFpLegsJz, kFpLegsJzOrig, sizeof(kFpLegsJzOrig)); // 90 90 -> 74 14
 					mFpLegsPatchApplied = false;

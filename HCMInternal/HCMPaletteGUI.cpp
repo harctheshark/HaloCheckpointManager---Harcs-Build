@@ -183,6 +183,8 @@ namespace
 			{ "collisionViewerKillVolumesGUI", "oob death timer kill volume" },
 			{ "collisionViewerShowKillTriggersGUI", "oob death barrier kill volume" },
 			{ "collisionViewerSuperbounceGUI", "sb bounce" },
+			{ "collisionViewerSuperbounceChargeAfterRevertGUI", "charge after revert crouch charged superbounce force charge revert timer" },
+			{ "collisionViewerSuperbounceChargeAfterRevertSecondsGUI", "charge after revert seconds time crouch charged" },
 			{ "launchTrajectoryToggleGUI", "arc prediction butterfly slide" },
 			{ "consoleCommandGUI", "dev console haloscript hs script" },
 			{ "switchBSPGUI", "zone set load area" },

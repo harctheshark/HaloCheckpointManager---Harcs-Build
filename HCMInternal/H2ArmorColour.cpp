@@ -705,7 +705,7 @@ private:
 		// capture which player's emblem is being drawn (the one-shot override) BEFORE original consumes it
 		uint64_t drawingEmblemObj = base ? *(uint64_t*)(base + kInjectOverrideRVA) : 0;
 		char result = sEmblemHook
-			? sEmblemHook->getInlineHook().call<char, int16_t, uint32_t, int16_t>(slot, tagIdx, sprite)
+			? sEmblemHook->getInlineHook().unsafe_call<char, int16_t, uint32_t, int16_t>(slot, tagIdx, sprite)   // unsafe_call: no mutex - this runs for every texture bind (2026-11-27 profile: the lock was 18% of HCM)
 			: 0;
 
 		ID3D11ShaderResourceView* srv = sTestSRV.load(std::memory_order_acquire);

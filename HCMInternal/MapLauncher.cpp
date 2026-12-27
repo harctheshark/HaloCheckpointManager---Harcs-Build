@@ -2,6 +2,7 @@
 #include "MapLauncher.h"
 #include "ModuleHook.h"
 #include "MultilevelPointer.h"
+#include "MCCStateHook.h"   // playStateIsMainMenu: a stale engine pointer after a campaign is not a running game
 #include <ShlObj.h>
 #include <algorithm>
 #include <array>
@@ -611,6 +612,14 @@ namespace MapLauncher
 			__except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 		}
 
+		// ⚠ "an engine exists" is NOT "a game is running" (2026-11-29, user: after playing campaign, exiting to the menu and
+		// going into customs, Play said it was ending the game first). Quitting a CAMPAIGN to the menu leaves exe+0x4000BA0
+		// non-null (MP's End Game path zeroes it; campaign's quit does not), so Play called End Game on nothing, 13 times, and
+		// the lobby tick waited forever for the pointer to clear. HCM's own play state (MCCStateHook's menu flag) breaks the
+		// tie: a stale engine while MCC says "main menu" is no game.
+		bool staleEngineInMenu() { return MCCStateHook::playStateIsMainMenu(); }
+		bool gameIsRunning() { return gameEngineExists() == 1 && !staleEngineInMenu(); }
+
 		// 1 ended (MCC's own End Game call), 0 MCC's pause menu is open (refused), -1 no game / unreadable, -2 another build
 		int endCurrentGame()
 		{
@@ -1158,7 +1167,9 @@ namespace MapLauncher
 			mImpl->endingGame = false;
 			mImpl->lobbyBackMs = 0;
 			// Play from INSIDE a game (2026-11-21): end it as MCC's pause menu does; the lobby then selects + starts this map
-			if (gameEngineExists() == 1)
+			if (gameEngineExists() == 1 && staleEngineInMenu())
+				PLOG_INFO << "[MapLauncher] MCC's game engine pointer is set but MCC is in the menu (left over from a campaign) - not ending anything";
+			if (gameIsRunning())
 			{
 				const int r = endCurrentGame();
 				PLOG_INFO << "[MapLauncher] Play in game: end the current game -> " << r;
@@ -1228,7 +1239,8 @@ namespace MapLauncher
 		const uintptr_t start = customLobbyStart(screen);
 		if (!start) return;   // another screen class sharing the tick (Firefight's custom game lobby)
 		// never select or start anything while a game is still up (or being torn down)
-		if (gameEngineExists() != 0) { mImpl->lobbyBackMs = 0; return; }
+		// (a pointer left over from a campaign, with MCC in the menu, is no game - see gameIsRunning)
+		if (gameEngineExists() != 0 && !staleEngineInMenu()) { mImpl->lobbyBackMs = 0; return; }
 		// Play from inside a game: give the lobby a moment to come back fully before acting in it
 		if (mImpl->endingGame.load())
 		{

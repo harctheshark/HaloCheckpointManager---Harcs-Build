@@ -166,12 +166,39 @@ namespace
 			return match(kHookRVA, kHookOrig, sizeof(kHookOrig)) && match(kTuckRVA, kTuckOrig, sizeof(kTuckOrig));
 		}
 
+		// our E9 at the hook site, pointing at OUR cave (only call while `base` is mapped)
+		bool hookIsOurs() const
+		{
+			const uint8_t* p = (const uint8_t*)(base + kHookRVA);
+			if (!cave || p[0] != 0xE9) return false;
+			int32_t rel; memcpy(&rel, p + 1, 4);
+			return base + kHookRVA + 5 + (intptr_t)rel == (uintptr_t)cave + kCaveCodeOff;
+		}
+
+		// ⚠⚠ MCC UNLOADS halo2.dll when a game ends and loads it again (often elsewhere) for the next one. `saves` hold
+		// ABSOLUTE addresses into the image we patched. CRASH 2026-11-24 00:33 (HCMInternal memcpy, WRITE 0x7FF8BAD65518 =
+		// old base + kHookRVA): halo2.dll was reloaded, then ~FPScaleFix reverted into the freed image. Bounce Mode toggles
+		// this feature, so a bounce toggle after a map change hit the same path (and toggling ON never patched the new
+		// image, because `applied` was still true). Same fix as UncapDropShadows::syncModule: if the image we patched is
+		// gone, or a fresh one sits at its address, forget it - there is nothing to restore - and touch nothing.
+		void syncModule()
+		{
+			if (!applied) return;
+			const uintptr_t now = (uintptr_t)GetModuleHandleA("halo2.dll");
+			if (now && now == base && hookIsOurs()) return;
+			PLOG_INFO << "FP Scale Fix: halo2.dll was reloaded since it was patched - dropping the old patch state (nothing to restore)";
+			saves.clear();
+			if (cave) { pendingFree.push_back(cave); cave = nullptr; } // no image jumps into it any more
+			applied = false;
+		}
+
 	public:
-		bool isApplied() const { return applied; }
+		bool isApplied() { syncModule(); return applied; }
 
 		// false (no throw) if halo2.dll isn't loaded; throws on a real failure (bad build / alloc).
 		bool apply(float legSize, float legTuckRad)
 		{
+			syncModule();
 			if (applied) return true;
 			base = (uintptr_t)GetModuleHandleA("halo2.dll");
 			if (!base) return false;
@@ -231,6 +258,7 @@ namespace
 		void setLegSize(float v) { if (applied && cave) *(float*)(cave + 0x00) = v; } // cave reads it each build
 		void setLegTuck(float v) // the tuck imm inside our .text patch (C7 02 [imm] ...)
 		{
+			syncModule();
 			if (!applied || !base) return;
 			uintptr_t addr = base + kTuckRVA + 2;
 			DWORD o; VirtualProtect((void*)addr, 4, PAGE_EXECUTE_READWRITE, &o);
@@ -241,6 +269,7 @@ namespace
 
 		void revert()
 		{
+			syncModule();   // the image we patched may be gone: then there is nothing to write back
 			if (!applied) return;
 			{
 				ScopedThreadSuspender suspend; // restore in reverse (hook off first, then tuck)
@@ -259,7 +288,7 @@ namespace
 
 		~FpScalePatcher()
 		{
-			if (applied && GetModuleHandleA("halo2.dll")) revert();
+			revert();   // syncModule inside: only writes into the image it actually patched
 			for (uint8_t* p : pendingFree) VirtualFree(p, 0, MEM_RELEASE);
 			pendingFree.clear();
 			if (cave) VirtualFree(cave, 0, MEM_RELEASE);

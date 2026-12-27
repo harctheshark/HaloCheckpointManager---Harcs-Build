@@ -84,7 +84,7 @@ private:
 	ScopedCallback<ToggleEvent> mToggleCallback;
 	ScopedCallback<ToggleEvent> mInfoPanelCallback, mOobBarCallback;        // these two now run without the Collision Viewer
 	ScopedCallback<ToggleEvent> mSuperbounceCallback;                       // and the superbounce viewer
-	ScopedCallback<ToggleEvent> mKeepChargeCallback, mForceChargeCallback;  // and its charge options (they run without it)
+	ScopedCallback<ToggleEvent> mKeepChargeCallback, mForceChargeCallback, mChargeAfterRevertCallback;  // and its charge options (they run without it)
 	ScopedCallback<ActionEvent> mOffsetSaveCallback, mOffsetLoadCallback;   // Halo 2 offset save state
 	ScopedCallback<ActionEvent> mInjectCallback;                            // superbounce: an injected checkpoint's charge is unknown
 	ScopedCallback<ActionEvent> mSpotScanCallback;
@@ -302,6 +302,8 @@ private:
 		v.sbHighlight = s.collisionViewerSuperbounceHighlight->GetValue();
 		v.sbKeepCharge = s.collisionViewerSuperbounceKeepCharge->GetValue();
 		v.sbForceCharge = s.collisionViewerSuperbounceForceCharge->GetValue();
+		v.sbChargeAfterRevert = s.collisionViewerSuperbounceChargeAfterRevert->GetValue();
+		v.sbChargeAfterRevertSecs = s.collisionViewerSuperbounceChargeAfterRevertSeconds->GetValue();
 		// Halo 2 "No invisible walls (*)": only while the game really has them off (the toggle on AND its hook applied)
 		v.sbNoInvisible = s.noInvisibleCollisionToggle->GetValue() && NoInvisibleCollision::wallsOffInGame();
 		v.infoSuperbounce = s.collisionViewerInfoSuperbounce->GetValue();
@@ -530,7 +532,8 @@ private:
 		// Halo 2, Halo 3 / ODST / Reach (h3sb.dll's Halo 2 body, 2026-11-02; Reach 2026-11-04): the viewer or its charge options
 		const bool bounce = ((which == 4 ? v : s->collisionViewerSuperbounce->GetValue())
 			|| (which == 5 ? v : s->collisionViewerSuperbounceKeepCharge->GetValue())
-			|| (which == 6 ? v : s->collisionViewerSuperbounceForceCharge->GetValue()));
+			|| (which == 6 ? v : s->collisionViewerSuperbounceForceCharge->GetValue())
+			|| (which == 7 ? v : s->collisionViewerSuperbounceChargeAfterRevert->GetValue()));
 		const bool wasCollision = mCollisionOn.exchange(cv);
 		mBounceOn = bounce;
 		bool active = cv || info || bar || bounce;
@@ -593,6 +596,8 @@ public:
 			[this](bool& on) { refreshActive(5, on); }),
 		mForceChargeCallback(dicon.Resolve<SettingsStateAndEvents>().lock()->collisionViewerSuperbounceForceCharge->valueChangedEvent,
 			[this](bool& on) { refreshActive(6, on); }),
+		mChargeAfterRevertCallback(dicon.Resolve<SettingsStateAndEvents>().lock()->collisionViewerSuperbounceChargeAfterRevert->valueChangedEvent,
+			[this](bool& on) { refreshActive(7, on); }),
 		mOffsetSaveCallback(dicon.Resolve<SettingsStateAndEvents>().lock()->offsetSaveEvent,
 			[this]() { if (!mIsH3 && isActiveGame()) mViewer.requestOffsetSave(); }),
 		mOffsetLoadCallback(dicon.Resolve<SettingsStateAndEvents>().lock()->offsetLoadEvent,
@@ -658,11 +663,11 @@ public:
 		}
 		if (auto s = settingsWeak.lock(); s && (s->collisionViewerToggle->GetValue() || s->collisionViewerInfoPanel->GetValue() || s->collisionViewerKillVolumes->GetValue()
 			|| s->collisionViewerSuperbounce->GetValue() || s->collisionViewerSuperbounceKeepCharge->GetValue()
-			|| s->collisionViewerSuperbounceForceCharge->GetValue()))
+			|| s->collisionViewerSuperbounceForceCharge->GetValue() || s->collisionViewerSuperbounceChargeAfterRevert->GetValue()))
 		{
 			mCollisionOn = s->collisionViewerToggle->GetValue();
 			mBounceOn = s->collisionViewerSuperbounce->GetValue() || s->collisionViewerSuperbounceKeepCharge->GetValue()
-				|| s->collisionViewerSuperbounceForceCharge->GetValue();
+				|| s->collisionViewerSuperbounceForceCharge->GetValue() || s->collisionViewerSuperbounceChargeAfterRevert->GetValue();
 			bool on = true;
 			onToggle(on);
 		}

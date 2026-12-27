@@ -127,7 +127,15 @@ public:
 	~MCCStateHook()
 	{
 		PLOG_VERBOSE << "~MCCStateHook";
+		sLastPlayState.store(-1, std::memory_order_release);
 		instance = nullptr;
 	}
+
+	// The last play state read, for code with no injected IMCCStateHook (MapLauncher), readable from any thread.
+	// -1 = not read this session. ⚠ Why MapLauncher needs it (2026-11-29): after QUITTING A CAMPAIGN to the menu,
+	// MCC's game-engine pointer (exe+0x4000BA0) stays non-null, so "engine exists" alone said "in game" in the
+	// custom game lobby - Play then "ended" a game that wasn't running and waited forever for the pointer to clear.
+	static inline std::atomic<int> sLastPlayState{ -1 };
+	static bool playStateIsMainMenu() { return sLastPlayState.load(std::memory_order_acquire) == (int)PlayState::MainMenu; }
 };
 

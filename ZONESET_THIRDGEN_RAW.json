@@ -348,7 +348,7 @@
     },
     {
      "claim": "FINALLYUSETHISPROPERNAMES.i64 is NOT a useful symbol source for zone set code",
-     "source": "C:/Users/hurri/Downloads/FINALLYUSETHISPROPERNAMES.i64 (copied to scratchpad)",
+     "source": "%USERPROFILE%/Downloads/FINALLYUSETHISPROPERNAMES.i64 (copied to scratchpad)",
      "address": "imagebase 0x82000000, PowerPC Xbox 360 xex",
      "method": "Scripted scan: it contains only 15 'zone' strings, ZERO function names containing 'zone', and only two hand-named functions overall ('Unit_Outside_World_Handler', 'Respawn Raycast Maybe'). No zone-set symbols exist there for the other three games to reuse."
     }
@@ -467,7 +467,7 @@
     {
      "claim": "No HaloScript console / script-injection path exists for Halo4 in HCM",
      "source": "HCM source tree",
-     "address": "C:/Users/hurri/source/repos/HaloCheckpointManager/HCMInternal",
+     "address": "%USERPROFILE%/source/repos/HaloCheckpointManager/HCMInternal",
      "method": "grep -rln -i 'hs_command|script.*inject|ConsoleBridge|executeScript|scriptFunction' over *.cpp/*.h returns only HCE-prefixed files (HCEConsole.cpp/.h, GUIHCEConsole.h, HCESwitchZoneSet.cpp/.h, HCEProgressionGates.h, HCEDisableBarriers.cpp, HCEAISquadOverlay, HCECheckpointGrantTriggers) plus HavokDebuggerImpl and GUIRequiredServices. Every console facility is HaloCER-only."
     },
     {
