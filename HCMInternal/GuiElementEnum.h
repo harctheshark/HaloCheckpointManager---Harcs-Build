@@ -774,6 +774,7 @@
    above and in pch.h - building is the only reliable check). Declaration order has no effect on where a row appears;
    the menu layout comes from the createNestedElement calls in GUIElementConstructor. */
 #define RELEASEGUIELEMENTS_ANDSUPPORTEDGAMES4 \
+	((uncapPortalTraversalToggle, (Halo2)))\
 	((chaseCameraToggleGUI, (Halo2, Halo3, Halo3ODST, HaloReach, Halo4)))\
 	((chaseCameraNoClipGUI, (Halo2, Halo3, Halo3ODST, HaloReach, Halo4)))\
 	((freeCameraCollisionRadiusGUI, (Halo2)))\

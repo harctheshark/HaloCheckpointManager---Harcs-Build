@@ -1196,6 +1196,7 @@ private:
 							createNestedElement(GUIElementEnum::uncapDynamicLightsFadeFloorGUI),
 							createNestedElement(GUIElementEnum::uncapVisibilityLimitsToggle),
 							createNestedElement(GUIElementEnum::uncapClusterLimitToggle),
+							createNestedElement(GUIElementEnum::uncapPortalTraversalToggle),
 							createNestedElement(GUIElementEnum::uncapRenderSectionsToggle),
 							// 2026-11-19 (user): Sun Scale Fix and Animation Fixes grouped with the uncaps
 							createNestedElement(GUIElementEnum::sunScaleFixToggle),
@@ -1315,6 +1316,11 @@ private:
 				case GUIElementEnum::uncapClusterLimitToggle:
 					return std::optional<std::shared_ptr<IGUIElement>>(std::make_shared<GUISimpleToggle<true>>
 						(game, ToolTipCollection("Halo 2: raises the 128 region-clusters-per-region cap to 255, fixing chunks of large maps not rendering from high vantage points. Pairs with Uncap Visibility Limits. Offline only. Build 1.3528 only."), std::nullopt, "Uncap Cluster Limit", settings->uncapClusterLimitToggle
+						));
+
+				case GUIElementEnum::uncapPortalTraversalToggle:
+					return std::optional<std::shared_ptr<IGUIElement>>(std::make_shared<GUISimpleToggle<true>>
+						(game, ToolTipCollection("Halo 2: stops parts of the level vanishing in portal-heavy spots (\"overflowed working portal stack\"). Fixes portals near the camera's height being treated as see-through both ways, and raises the working portal stack from 1024 to 4096. Offline only. Build 1.3528 only."), std::nullopt, "Uncap Portal Traversal", settings->uncapPortalTraversalToggle
 						));
 
 				case GUIElementEnum::collisionViewerToggleGUI:

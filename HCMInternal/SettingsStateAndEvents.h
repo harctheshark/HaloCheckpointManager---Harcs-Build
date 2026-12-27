@@ -1299,6 +1299,14 @@ public:
 			nameof(uncapClusterLimitToggle)
 		);
 
+	// Halo 2: portal traversal fix + bigger working stack (UncapPortalTraversal). A cheat toggle, always starts off.
+	std::shared_ptr<BinarySetting<bool>> uncapPortalTraversalToggle = std::make_shared<BinarySetting<bool>>
+		(
+			false,
+			[](bool in) { return true; },
+			nameof(uncapPortalTraversalToggle)
+		);
+
 	// Halo 2: render_visible_globals.sections 850 -> 4096 (UncapRenderSections). A cheat toggle: like
 	// uncapClusterLimitToggle it is NOT in allSerialisableOptions and always starts off.
 	std::shared_ptr<BinarySetting<bool>> uncapRenderSectionsToggle = std::make_shared<BinarySetting<bool>>
